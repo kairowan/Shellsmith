@@ -38,9 +38,10 @@ def file_offset(elf, address, size):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ndk', type=Path,
-                        default=Path(os.environ.get('ANDROID_NDK_ROOT',
-                            Path('/Users/haonan/Desktop/android/sdk/ndk/29.0.14206865'))))
+                        default=os.environ.get('ANDROID_NDK_ROOT'))
     args = parser.parse_args()
+    if args.ndk is None:
+        parser.error('请通过 --ndk 或 ANDROID_NDK_ROOT 指定 NDK 根目录')
     host = {'Darwin': 'darwin-x86_64', 'Linux': 'linux-x86_64',
             'Windows': 'windows-x86_64'}[platform.system()]
     bindir = args.ndk / 'toolchains/llvm/prebuilt' / host / 'bin'

@@ -40,7 +40,7 @@ sequenceDiagram
 
 ## 沿用现有网关协议
 
-对应后端工程是本机 `/Users/haonan/Desktop/python/shellsmith-key-server`。实现和完整部署文档位于：
+对应后端工程为独立的 `shellsmith-key-server` 仓库。实现和完整部署文档位于：
 
 | 文件 | 用途 |
 | --- | --- |
