@@ -32,6 +32,24 @@ pub enum KeystoreTypeArg {
 }
 
 #[derive(Clone, Copy, Debug, Default, ValueEnum)]
+pub enum LargeHeapArg {
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+impl LargeHeapArg {
+    pub(crate) fn as_option(self) -> Option<bool> {
+        match self {
+            Self::Auto => None,
+            Self::On => Some(true),
+            Self::Off => Some(false),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, ValueEnum)]
 pub enum ProtectionEngineArg {
     #[default]
     Mocika,
@@ -238,12 +256,22 @@ pub struct ProtectAabArgs {
     /// 关键方法清单（UTF-8）：每行 模块名<TAB>完整 DEX 方法描述符。
     #[arg(long, value_name = "FILE")]
     pub pvm2_required_methods: Option<PathBuf>,
+    /// 强制纳入 SO 函数区域保护的库名（逗号分隔）；覆盖行业/路径敏感/预算跳过。
+    #[arg(
+        long = "native-so-force-include",
+        value_delimiter = ',',
+        value_name = "BASENAME"
+    )]
+    pub native_so_force_include: Vec<String>,
     /// Native 证据清单（UTF-8）：模块/lib/ABI/库名.so<TAB>SDK schema 2 报告路径。
     #[arg(long, value_name = "FILE")]
     pub native_vmp_evidence: Option<PathBuf>,
     /// 加密 ARouter/TheRouter 路由索引 assets；需要配套壳运行时支持。
     #[arg(long)]
     pub protect_route_assets: bool,
+    /// largeHeap 策略：auto 只对大型 DEX 自动补，on 强制补，off 永不补。
+    #[arg(long, value_enum)]
+    pub large_heap: Option<LargeHeapArg>,
     /// `--engine xop` 时使用的 Xop shell-files 目录。
     #[arg(long, value_name = "DIR")]
     pub xop_shell_dir: Option<PathBuf>,
@@ -356,6 +384,9 @@ pub(crate) struct ProtectXopArgs {
 
 #[derive(Args, Default)]
 pub(crate) struct ProtectArgs {
+    /// USB 受控预置密钥记录的输出路径；须独立保管，不能随 APK 分发。
+    #[arg(long, conflicts_with_all = ["byos_endpoint", "protected_resource_manifest"])]
+    pub offline_key_output: Option<PathBuf>,
     /// 显式必保的业务资源清单，需要支持资源组授权的 BYOS 服务。
     #[arg(long, value_name = "JSON")]
     pub protected_resource_manifest: Option<PathBuf>,
@@ -410,12 +441,22 @@ pub(crate) struct ProtectArgs {
     /// 关键方法清单（UTF-8）：每行 模块名<TAB>完整 DEX 方法描述符。
     #[arg(long, value_name = "FILE")]
     pub pvm2_required_methods: Option<PathBuf>,
+    /// 强制纳入 SO 函数区域保护的库名（逗号分隔）；覆盖行业/路径敏感/预算跳过。
+    #[arg(
+        long = "native-so-force-include",
+        value_delimiter = ',',
+        value_name = "BASENAME"
+    )]
+    pub native_so_force_include: Vec<String>,
     /// Native 证据清单（UTF-8）：模块/lib/ABI/库名.so<TAB>SDK schema 2 报告路径。
     #[arg(long, value_name = "FILE")]
     pub native_vmp_evidence: Option<PathBuf>,
     /// 加密 ARouter/TheRouter 路由索引 assets；需要配套壳运行时支持。
     #[arg(long)]
     pub protect_route_assets: bool,
+    /// largeHeap 策略：auto 只对大型 DEX 自动补，on 强制补，off 永不补。
+    #[arg(long, value_enum)]
+    pub large_heap: Option<LargeHeapArg>,
     /// 每行输出一个 JSON 事件，兼容原有 --json-progress 参数。
     #[arg(long, alias = "json-progress")]
     pub json: bool,

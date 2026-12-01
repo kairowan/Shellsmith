@@ -32,6 +32,8 @@ export function ProtectConfigurationPanel({
   pvm2RequiredMethods, onPvm2RequiredMethodsChange,
   protectRouteAssets, onProtectRouteAssetsChange,
   nativeVmpEvidence, onNativeVmpEvidenceChange,
+  nativeSoForceInclude, onNativeSoForceIncludeChange,
+  offlineKeyOutput, onOfflineKeyOutputChange,
   protectedResourceManifest, onProtectedResourceManifestChange,
   xopTrueVmpPrefixesText,
   xopTrueVmpPrefixes,
@@ -77,9 +79,13 @@ export function ProtectConfigurationPanel({
   usingRecommendedProtection: boolean;
   xopPvm2PackerPath: string;
   nativeVmpEvidence: string;
+  nativeSoForceInclude: string;
+  offlineKeyOutput: string;
+  onOfflineKeyOutputChange: (value: string) => void;
   protectedResourceManifest: string;
   onProtectedResourceManifestChange: (path: string) => void;
   onNativeVmpEvidenceChange: (value: string) => void;
+  onNativeSoForceIncludeChange: (value: string) => void;
   pvm2RequiredMethods: string;
   onPvm2RequiredMethodsChange: (value: string) => void;
   protectRouteAssets: boolean;
@@ -214,6 +220,16 @@ export function ProtectConfigurationPanel({
                 <TextInput id="native-vmp-evidence" className="mt-2" value={nativeVmpEvidence} disabled={disabled} onChange={(event) => onNativeVmpEvidenceChange(event.target.value)} />
                 <AppButton className="mt-2 w-full" variant="secondary" disabled={disabled} onClick={async () => { const path = await openFileDialog("TSV", ["txt", "tsv"]); if (path) onNativeVmpEvidenceChange(path); }}><FolderOpen className="h-4 w-4" />{t(locale, "nativeVmpChooseEvidence")}</AppButton>
                 <p className="mt-2 text-xs leading-5 text-muted-foreground">{t(locale, "nativeVmpEvidenceHint")}</p>
+              </div>
+              <div>
+                <label className="field-label block" htmlFor="offline-key-output">{t(locale, "offlineKeyOutput")}</label>
+                <TextInput id="offline-key-output" className="mt-2" value={offlineKeyOutput} disabled={disabled || runtimeMode !== "standard"} onChange={(event) => onOfflineKeyOutputChange(event.target.value)} />
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">{t(locale, "offlineKeyOutputHint")}</p>
+              </div>
+              <div>
+                <label className="field-label block" htmlFor="native-so-force-include">{t(locale, "nativeSoForceInclude")}</label>
+                <TextInput id="native-so-force-include" className="mt-2" placeholder="libBugly_Native.so, libmmkv.so" value={nativeSoForceInclude} disabled={disabled} onChange={(event) => onNativeSoForceIncludeChange(event.target.value)} />
+                <p className="mt-2 text-xs leading-5 text-muted-foreground">{t(locale, "nativeSoForceIncludeHint")}</p>
               </div>
               <div className="rounded-xl border p-4">
                 <label className="flex items-center justify-between gap-4 text-sm font-medium">

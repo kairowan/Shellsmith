@@ -69,6 +69,7 @@ if [ ! -d "$ANDROID_NDK_PATH" ]; then
     exit 1
 fi
 echo -e "${GREEN}✓ Android NDK: $ANDROID_NDK_PATH${NC}"
+export ANDROID_NDK_ROOT="$ANDROID_NDK_PATH"
 
 # 检查 Rust 工具链（rustup + cargo）
 if ! command -v rustup &> /dev/null; then
@@ -286,9 +287,9 @@ export STUB_METHOD_XOP_INTERPRET="$OBF_METHOD_XOP_INTERPRET"
 export STUB_METHOD_DECRYPT_ASSET="$OBF_METHOD_DECRYPT_ASSET"
 export STUB_METHOD_NATIVE_SO_KEYS="$OBF_METHOD_NATIVE_SO_KEYS"
 export STUB_METHOD_DECRYPT_SO="$OBF_METHOD_DECRYPT_SO"
-export ANDROID_NDK_ROOT="$ANDROID_NDK_PATH"
 # 用项目根路径替换编译期嵌入的源码绝对路径，消除 .so 字符串段中的本机路径信息
-export RUSTFLAGS="--remap-path-prefix ${PROJECT_ROOT}=. --remap-path-prefix ${HOME}/.cargo=.cargo --remap-path-prefix ${HOME}/.rustup=.rustup -C link-arg=-Wl,-z,max-page-size=16384"
+# arm64 复用依赖已有的 NEON 后端；其余架构仍由依赖选择原有实现。
+export RUSTFLAGS="--remap-path-prefix ${PROJECT_ROOT}=. --remap-path-prefix ${HOME}/.cargo=.cargo --remap-path-prefix ${HOME}/.rustup=.rustup --cfg chacha20_force_neon -C link-arg=-Wl,-z,max-page-size=16384"
 
 (
     cd "$RUST_SRC"
@@ -388,7 +389,8 @@ if [ -n "$ANDROID_JAR" ]; then
     API_JAR="$PROJECT_ROOT/$OUTPUT_DIR/mocika-play-delivery-api.jar"
     mkdir -p "$API_STAGE"
     javac --release 8 -classpath "$ANDROID_JAR" -d "$API_STAGE" \
-        "$API_SOURCE/MocikaPlayDelivery.java" "$API_SOURCE/MocikaProtectedResources.java"
+        "$API_SOURCE/MocikaPlayDelivery.java" "$API_SOURCE/MocikaProtectedResources.java" \
+        "$API_SOURCE/MocikaInstallationProof.java"
     rm -f "$API_JAR"
     jar cf "$API_JAR" -C "$API_STAGE" dev/mocika/shield/loader
     echo -e "${GREEN}✓ Play Delivery compileOnly API: $API_JAR${NC}"
@@ -484,6 +486,7 @@ cat > "$OUTPUT_DIR/metadata.json" << EOF
   "byos_fetch_protocol": 2,
   "risk_events_v1": $PROTECTED_RESOURCES_V1,
   "protected_resources_v1": $PROTECTED_RESOURCES_V1,
+  "business_login_proof_v1": $PROTECTED_RESOURCES_V1,
   "target_android_api": 35,
   "native_library": "libmocikashield.so",
   "native_name_placeholder": "mocikanativeslot",
@@ -502,6 +505,10 @@ $XOP_PVM2_FORMAT_FIELD
   "assets_bridge": "$OBF_ASSETS_BRIDGE",
   "assets_bridge_method": "open",
   "native_so_text": true,
+  "native_so_format": 4,
+  "native_archive_refs": true,
+  "dex_file_streaming": true,
+  "offline_key_provider": true,
   "native_so_functions": true
 }
 EOF
@@ -543,6 +550,10 @@ if [ "$BYOS_CAPABILITY" = "true" ]; then
     cp "$OUTPUT_DIR/$RESOURCES_ZIP" "shield-stub/build/outputs/resources/$BYOS_RESOURCE"
     cp "$API_JAR" shield-stub/build/outputs/resources/mocika-play-delivery-api.jar
     echo "BYOS 资源：shield-stub/build/outputs/resources/$BYOS_RESOURCE"
+    python3 scripts/prepare-memory-required-resources.py \
+        "shield-stub/build/outputs/resources/$BYOS_RESOURCE" \
+        "shield-stub/build/outputs/resources/${BYOS_RESOURCE%.zip}-memory-required.zip" \
+        --component-factory "$OBF_STUB_FACTORY"
     exit 0
 fi
 
@@ -577,6 +588,10 @@ $XOP_PVM2_FORMAT_FIELD
   "assets_bridge": "$OBF_ASSETS_BRIDGE",
   "assets_bridge_method": "open",
   "native_so_text": true,
+  "native_so_format": 4,
+  "native_archive_refs": true,
+  "dex_file_streaming": true,
+  "offline_key_provider": true,
   "native_so_functions": true
 }
 EOF
@@ -587,6 +602,8 @@ zip -r "resources-memory.zip" stub-classes.dex lib/ metadata.json \
 cd "$OLDPWD"
 mv "$OUTPUT_DIR/metadata-standard.json" "$OUTPUT_DIR/metadata.json"
 echo -e "${GREEN}✓ 内存 DEX 候选资源: $OUTPUT_DIR/resources-memory.zip${NC}"
+python3 scripts/prepare-memory-required-resources.py \
+    "$OUTPUT_DIR/resources-memory.zip" "$OUTPUT_DIR/resources-memory-required.zip"
 
 echo ""
 echo -e "${GREEN}================================================${NC}"

@@ -72,6 +72,7 @@ export function AabProtectPage({
   const [pvm2RequiredMethods, setPvm2RequiredMethods] = useState("");
   const [protectRouteAssets, setProtectRouteAssets] = useState(false);
   const [nativeVmpEvidence, setNativeVmpEvidence] = useState("");
+  const [nativeSoForceInclude, setNativeSoForceInclude] = useState("");
   const [resourceManifest, setResourceManifest] = useState("");
   const [resourceByosId, setResourceByosId] = useState("");
   const [resourceByosProfiles, setResourceByosProfiles] = useState<ByosProfile[]>([]);
@@ -240,6 +241,7 @@ export function AabProtectPage({
         pvm2RequiredMethods: profile === "strict" ? pvm2RequiredMethods.trim() || null : null,
         protectRouteAssets,
         nativeVmpEvidence: nativeVmpEvidence.trim() || null,
+        nativeSoForceInclude: nativeSoForceInclude.split(/[,\s]+/).map((name) => name.trim()).filter(Boolean),
         protectedResourceManifest: resourceManifest.trim() || null,
         byosProfileId: resourceManifest.trim() ? resourceByosId || null : null,
       });
@@ -368,6 +370,9 @@ export function AabProtectPage({
                   <Field label={t(locale, "nativeVmpEvidence")} hint={t(locale, "nativeVmpEvidenceHint")}>
                     <TextInput aria-label={t(locale, "nativeVmpEvidence")} value={nativeVmpEvidence} disabled={locked} onChange={(event) => setNativeVmpEvidence(event.target.value)} />
                     <AppButton className="mt-2 w-full" variant="secondary" disabled={locked} onClick={async () => { const path = await openFileDialog("TSV", ["txt", "tsv"]); if (path) setNativeVmpEvidence(path); }}>{t(locale, "nativeVmpChooseEvidence")}</AppButton>
+                  </Field>
+                  <Field label={t(locale, "nativeSoForceInclude")} hint={t(locale, "nativeSoForceIncludeHint")}>
+                    <TextInput value={nativeSoForceInclude} disabled={locked} placeholder="libBugly_Native.so, libmmkv.so" onChange={(event) => setNativeSoForceInclude(event.target.value)} />
                   </Field>
                   <Field label={t(locale, "protectedResourceManifest")} hint={t(locale, "protectedResourceManifestHint")}>
                     <TextInput aria-label={t(locale, "protectedResourceManifest")} value={resourceManifest} disabled={locked} onChange={(event) => setResourceManifest(event.target.value)} />

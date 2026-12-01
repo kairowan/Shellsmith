@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/brand/shellsmith-icon.png" width="96" alt="Shellsmith logo">
+  <img src="apps/shield-gui/public/shellsmith-icon.png" width="96" alt="Shellsmith logo">
   <h1>Shellsmith</h1>
   <p><strong>Android and iOS App Hardening</strong></p>
   <p>Offline &amp; online keys · Android &amp; iOS hardening · Integrated signing</p>
@@ -70,9 +70,9 @@ Signing status depends on how the package was produced:
 
 In **Protect**, select a signed APK and set the protection profile to **Strict code protection (PVM2 required)**. Use the bundled PVM2 Packer and specify your application's class prefixes or a list of critical methods. This requires Java 17 or later. Shellsmith encrypts eligible function regions in the packaged `.so` files and decrypts them at runtime. If any ABI variant of a library lacks suitable function symbols or has incompatible relocations, Shellsmith skips the library across all ABIs. Review the protection log for encrypted and skipped libraries, then test JNI calls and app behavior on target devices.
 
-For an AAB, select **Strict (PVM2 + PAS2 + PSO2)** under **AAB · Google Play**. For a multi-module AAB, native libraries must pass module protection checks before Shellsmith writes the output. [Usage guide](docs/usage.md#基础用法)
+For an AAB, select **Strict (PVM2 + PAS2 + PSO4)** under **AAB · Google Play**. For a multi-module AAB, native libraries must pass module protection checks before Shellsmith writes the output. [Usage guide](docs/usage.md#aab-加固与分发边界)
 
-APK repackaging preserves the original `android:extractNativeLibs` setting. When explicitly set to `false`, packaged `.so` files are stored uncompressed and aligned to 16 KB in the ZIP. Each library's ELF segments still need to meet the target device's alignment requirements. [Native library packaging](docs/design/native-library-packaging.md)
+APK repackaging preserves the original `android:extractNativeLibs` setting. When explicitly set to `false`, packaged `.so` files are stored uncompressed and aligned to 16 KB in the ZIP. Each library's ELF segments still need to meet the target device's alignment requirements. [Native library packaging](docs/design/internals.md#native-打包与任务别名)
 
 **Protection for standalone SO files and Android project `jniLibs` directories is in development** and is unavailable in the 1.11.0 release.
 
@@ -117,14 +117,6 @@ In a client that supports stdio MCP, replace the paths below with absolute paths
 ```
 
 Call `shellsmith_version` to verify the connection and `shellsmith_check_apk` to inspect an APK. Pass `confirm: true` when performing hardening, signing, or installation. Long-running jobs return a `job_id` for checking progress, retrieving results, or cancelling. Supply signing passwords and BYOS build API keys through the MCP process environment. [Tool list and iOS setup](docs/mcp.md)
-
-## Preview
-
-<p align="center">
-  <img src="docs/assets/screenshots/readme-protect-main.png" width="860" alt="Shellsmith protection page illustration">
-</p>
-
-The screenshot illustrates the layout; available options depend on the current version. More screens and instructions are in the [usage guide](docs/usage.md).
 
 ## Compatibility and Limitations
 
@@ -200,11 +192,10 @@ Neither mode falls back to offline loading on failure. An unknown device is reco
 - The build API key is only for protection-time registration. It is not included in the APK and does not grant runtime authorization.
 - AAB, iOS, and Android 4.4 compatibility mode do not support BYOS.
 
-Shellsmith does not host the BYOS service. The repository documents a separately deployable Go/PostgreSQL reference implementation with device approval, Play Integrity, replay protection, auditing, master-key rotation, and `migrate-backend`, supporting local `local_aead`, AWS KMS, GCP KMS (including Cloud HSM), and PKCS#11 HSM:
+The application owner implements and operates BYOS. This repository defines the key, risk-event, and protected-resource protocols; deployment and key-backend operations belong to the service project.
 
 - [BYOS HTTPS Key Service Protocol](docs/design/byos-key-server.md)
-- [Server Reference and Deployment](docs/design/byos-key-server-reference.md)
-- [BYOS Local Validation and Troubleshooting](docs/process/byos-local-validation.md)
+- [BYOS Risk Events and Revocation](docs/design/byos-risk-events-v2.md)
 - [DEXB boundaries in the technical internals](docs/design/internals.md)
 
 ## How It Works and Security Scope
@@ -259,7 +250,7 @@ The iOS balanced and strict profiles integrate freeRASP directly into the target
 
 ## Feedback and Community
 
-- Read the [support guide](docs/process/support.md), then open a [GitHub issue](https://github.com/kairowan/Shellsmith/issues); you can also submit directly from the **Problem feedback** section on the Settings page.
+- Read the [support guide](docs/ops/troubleshooting.md#问题反馈), then open a [GitHub issue](https://github.com/kairowan/Shellsmith/issues); you can also submit directly from the **Problem feedback** section on the Settings page.
 - For feature requests, choose **Feature request** in the **Problem feedback** section, or use the [feature request form](https://github.com/kairowan/Shellsmith/issues/new?template=feature_request.yml); upvote an existing matching request instead of filing a duplicate.
 - Report vulnerabilities privately following [SECURITY.md](SECURITY.md). Do not publish exploits, business APKs, certificates, or passwords.
 
@@ -270,15 +261,13 @@ The iOS balanced and strict profiles integrate freeRASP directly into the target
 | GUI, certificates, configuration locations, and CLI | [Usage guide](docs/usage.md) |
 | MCP server and agent integration | [MCP server](docs/mcp.md) (Chinese) |
 | Installation and runtime problems | [Troubleshooting](docs/ops/troubleshooting.md) |
-| Source builds | [Build guide](docs/ops/build.md), [environment requirements](docs/ops/environment.md) |
+| Source builds | [Build guide](docs/ops/build.md), [environment requirements](docs/ops/build.md#开发环境) |
 | Architecture and internals | [Documentation index](docs/README.md) |
 | iOS integration, configuration, and security scope | [iOS hardening](docs/design/ios-hardening.md) |
 | BYOS protocol, error codes, and test vectors | [BYOS HTTPS Key Service](docs/design/byos-key-server.md) |
-| BYOS server deployment, KMS/HSM, and operations | [Server reference](docs/design/byos-key-server-reference.md) |
-| BYOS local validation and real-device troubleshooting | [Local validation](docs/process/byos-local-validation.md) |
-| Future work | [Roadmap](docs/process/roadmap.md) |
+| BYOS authorization and revocation | [Protocol and validation scope](docs/design/byos-risk-events-v2.md) |
 
-`apps/shield-gui` is the Tauri desktop frontend for hardening, signing, certificate management, and settings. `tools/stats-worker` provides JSON endpoints for maintenance statistics, error reports, and feedback. See the [desktop architecture](docs/design/gui.md) and [maintenance statistics guide](docs/ops/project-statistics.md).
+`apps/shield-gui` is the Tauri desktop frontend for hardening, signing, certificate management, and settings. `tools/stats-worker` provides JSON endpoints for maintenance statistics, error reports, and feedback. See the [desktop architecture](docs/design/internals.md#模块与桌面接线) and [maintenance statistics guide](docs/ops/telemetry.md#维护统计).
 
 Local `make release` / `scripts/release-cli.sh` CLI packages include both `shield` and `shellsmith-mcp`. Run `make build-stub` first, then `make build-cli` or `make build-gui`.
 

@@ -6,7 +6,6 @@
 
 **适用范围：** Android APK；设备授权要求输入应用的 `minSdkVersion >= 24`（Android 7.0），Google Play Integrity 授权要求 `minSdkVersion >= 29`（Android 10）。支持桌面 GUI 和 CLI `protect`。AAB、iOS、Android 4.4 兼容运行时不支持此接入方式。默认离线加固无需密钥服务。
 
-**服务端参考实现：** 需要可直接部署的 Go/PostgreSQL 参考实现、KMS/HSM 适配、管理员命令和部署验收步骤时，见 [BYOS 密钥服务端参考实现](byos-key-server-reference.md)。
 
 阅读顺序：
 
@@ -388,7 +387,7 @@ shield protect -i app.apk -o protected-unsigned.apk \
 
 Play 模式改用 `--byos-auth play_integrity`；最终签名与输入不同则增加 `--runtime-cert-sha256 FINAL_64_HEX_CERT`。
 
-分发包须带上匹配资源：设备批准使用 `resources-byos.zip`，Play 使用 `resources-byos-play.zip`，默认离线使用 `resources.zip`。CLI 自动选择匹配资源并拒绝不兼容资源。源码构建方式见[构建文档](../ops/build.md)和 [BYOS 实现说明](byos-remote-key-plan.md)。
+分发包须带上匹配资源：设备批准使用 `resources-byos.zip`，Play 使用 `resources-byos-play.zip`，默认离线使用 `resources.zip`。CLI 自动选择匹配资源并拒绝不兼容资源。源码构建方式见[构建文档](../ops/build.md)和 [DEXB v7 格式与边界](internals.md#可选-byosdexb-v7)。
 
 ## 部署验收
 

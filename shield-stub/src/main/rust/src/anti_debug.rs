@@ -35,14 +35,6 @@ const FRIDA_FILE_SIGS: &[&str] = &[
 /// 仅匹配通用行为特征，不针对特定工具的版本。
 const HOOK_MAP_SIGS: &[&str] = &["xposed", "lsposed", "edxposed", "substrate"];
 
-/// 较高置信检测：命中时按既有策略阻断，不能保证完全没有误报。
-///
-/// 包含调试器附加和较具体的注入特征；仍需真机回归误报。
-/// `check()` 用于解密前的硬阻断，必须保持在这一档。
-pub fn check() -> bool {
-    check_tracer_pid() || check_frida_maps() || check_frida_threads(FRIDA_THREAD_SIGS)
-}
-
 /// 高位保留具体命中来源；低三位由调用方维持既有阻断协议。
 pub fn evidence_signals() -> i32 {
     let mut result = 0;

@@ -13,7 +13,12 @@ for filename, mode, play in [('resources.zip', None, False), ('resources-byos.zi
         dex = archive.read('stub-classes.dex')
         assert dex.startswith(b'dex\n'), filename
         assert bool(metadata.get('byos_remote_key')) == bool(mode), filename
+        assert metadata.get('native_so_format') == 4, filename
+        assert metadata.get('native_archive_refs') is True, filename
+        assert b'archiveLibrary' in dex and b'Ldev/mocika/shield/loader/MocikaNativeLibraries;' in dex, filename
         assert bool(metadata.get('risk_events_v1')) == (mode == 'device_approval'), filename
+        assert bool(metadata.get('business_login_proof_v1')) == (mode == 'device_approval'), filename
+        assert (b'createBusinessLoginProof' in dex) == (mode == 'device_approval'), filename
         if mode:
             assert metadata['byos_auth'] == mode and metadata['byos_fetch_protocol'] == 2, filename
             assert metadata['min_android_api'] == (29 if play else 24), filename
@@ -25,6 +30,14 @@ for filename, mode, play in [('resources.zip', None, False), ('resources-byos.zi
         for abi in ('arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'):
             assert archive.read(f'lib/{abi}/libmocikashield.so').startswith(b'\x7fELF'), filename
     print(f'{filename}: OK')
+for filename in ('resources-api19.zip', 'resources-memory-required.zip', 'resources-byos-memory-required.zip',
+                 'resources-byos-play-memory-required.zip', 'resources-byos-native-memory-required.zip'):
+    with zipfile.ZipFile(resources / filename) as archive:
+        metadata = json.loads(archive.read('metadata.json'))
+        assert metadata.get('native_archive_refs') is (filename != 'resources-api19.zip'), filename
+        if filename != 'resources-api19.zip':
+            dex = archive.read('stub-classes.dex')
+            assert b'archiveLibrary' in dex, filename
 config = json.loads((root / 'apps/shield-gui/src-tauri/tauri.conf.json').read_text())
 for name in ('resources-byos.zip', 'resources-byos-play.zip'):
     assert f'resources/{name}' in config['bundle']['resources'].values(), name

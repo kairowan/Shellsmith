@@ -86,6 +86,9 @@ struct ProtectRequest {
     xop_true_vmp_prefixes: Vec<String>,
     pvm2_required_methods: Option<String>,
     native_vmp_evidence: Option<String>,
+    #[serde(default)]
+    native_so_force_include: Vec<String>,
+    offline_key_output: Option<String>,
     protected_resource_manifest: Option<String>,
     #[serde(default)]
     protect_route_assets: bool,
@@ -256,6 +259,8 @@ async fn protect_apk(
             xop_true_vmp_prefixes: request.xop_true_vmp_prefixes,
             pvm2_required_methods: request.pvm2_required_methods,
             native_vmp_evidence: request.native_vmp_evidence,
+            native_so_force_include: request.native_so_force_include,
+            offline_key_output: request.offline_key_output,
             protected_resource_manifest: request.protected_resource_manifest,
             protect_route_assets: request.protect_route_assets,
             signing_certificate,

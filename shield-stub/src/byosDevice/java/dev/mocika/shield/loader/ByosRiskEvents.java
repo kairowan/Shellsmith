@@ -85,20 +85,27 @@ final class ByosRiskEvents {
         } catch (Exception ignored) { return false; }
     }
 
+    static JSONObject configuration(Context context) throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (java.io.InputStream input = context.getAssets().open("shellsmith-risk-v1.json")) {
+            byte[] buffer = new byte[1024]; int count;
+            while ((count = input.read(buffer)) != -1) {
+                if (bytes.size() + count > 65536) throw new SecurityException("K02");
+                bytes.write(buffer, 0, count);
+            }
+        }
+        JSONObject config = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        if (!"byos".equals(config.getString("key_source")) || config.getInt("risk_protocol") != 1) {
+            throw new SecurityException("K02");
+        }
+        return config;
+    }
+
     static synchronized void initialize(Context context) {
         if (enabled(context)) {
             try {
                 if (preferences(context).getAll().isEmpty()) return;
-                java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
-                try (java.io.InputStream input = context.getAssets().open("shellsmith-risk-v1.json")) {
-                    byte[] buffer = new byte[1024]; int count;
-                    while ((count = input.read(buffer)) != -1) {
-                        if (bytes.size() + count > 65536) throw new SecurityException();
-                        bytes.write(buffer, 0, count);
-                    }
-                }
-                JSONObject config = new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
-                if (!"byos".equals(config.getString("key_source")) || config.getInt("risk_protocol") != 1) return;
+                JSONObject config = configuration(context);
                 String endpoint = config.getString("server_url"); ByosKeyClient.endpoint(endpoint);
                 while (endpoint.endsWith("/")) endpoint = endpoint.substring(0, endpoint.length() - 1);
                 JSONArray scopes = config.getJSONArray("scopes");

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/assets/brand/shellsmith-icon.png" width="96" alt="Shellsmith logo">
+  <img src="apps/shield-gui/public/shellsmith-icon.png" width="96" alt="Shellsmith logo">
   <h1>Shellsmith</h1>
   <p><strong>Android 与 iOS 应用加固工具</strong></p>
   <p>离线 / 在线双密钥 · Android 与 iOS 加固 · 签名一体化</p>
@@ -70,9 +70,9 @@ Android 侧提供 APK/AAB 的 DEX 加密、证书绑定、PVM2 方法虚拟化�
 
 在 **加固** 页面选择已签名 APK，将保护级别设为 **严格代码保护（需 PVM2）**，使用内置 PVM2 Packer 并填写自有业务类前缀或关键方法清单。需要 Java 17+。加固时会加密符合条件的业务 `.so` 函数区域，由壳在运行时解密加载。若同名库的任一 ABI 缺少可安全处理的函数符号或含有不兼容的重定位，该库会整体跳过。加固后查看日志中的加密和跳过统计，并在目标设备验证 JNI 与业务功能。
 
-处理 AAB 时，在 **AAB · Google Play** 中选择 **严格保护（PVM2 + PAS2 + PSO2）**。多模块 AAB 的 Native 库必须满足模块保护校验才能生成产物。[使用指南](docs/usage.md#基础用法)
+处理 AAB 时，在 **AAB · Google Play** 中选择 **严格保护（PVM2 + PAS2 + PSO4）**。多模块 AAB 的 Native 库必须满足模块保护校验才能生成产物。[使用指南](docs/usage.md#aab-加固与分发边界)
 
-APK 重打包会保留原有 `android:extractNativeLibs` 设置。显式设为 `false` 时，包内 `.so` 保持不压缩并按 16 KB 对齐。目标设备所需的 ELF 段对齐仍取决于各库的构建产物。[Native 库打包说明](docs/design/native-library-packaging.md)
+APK 重打包会保留原有 `android:extractNativeLibs` 设置。显式设为 `false` 时，包内 `.so` 保持不压缩并按 16 KB 对齐。目标设备所需的 ELF 段对齐仍取决于各库的构建产物。[Native 库打包说明](docs/design/internals.md#native-打包与任务别名)
 
 **独立 SO 和 Android 工程 `jniLibs` 目录的加固入口仍在开发中**，1.11.0 发布包尚未提供。
 
@@ -117,14 +117,6 @@ xattr -rd com.apple.quarantine /Applications/Shellsmith.app
 ```
 
 接入后，可先调用 `shellsmith_version` 验证连接，再用 `shellsmith_check_apk` 检查 APK。执行加固、签名和安装时传入 `confirm: true`。长任务返回 `job_id`，可查询进度、读取结果或取消。签名密码和 BYOS 构建 API key 通过 MCP 进程的环境变量提供。[工具清单与 iOS 接入](docs/mcp.md)
-
-## 界面预览
-
-<p align="center">
-  <img src="docs/assets/screenshots/readme-protect-main.png" width="860" alt="Shellsmith 加固页示意">
-</p>
-
-截图用于展示页面布局，具体选项以当前版本为准。更多页面与操作说明见[使用指南](docs/usage.md)。
 
 ## 兼容性与限制
 
@@ -202,11 +194,10 @@ BYOS（Bring Your Own Server）把产物 IKM 从 APK 中移出，适合需要自
 - 构建 API key 只用于加固注册，不进入 APK，也不具备运行时授权能力。
 - AAB、iOS 和 Android 4.4 兼容模式不支持 BYOS。
 
-BYOS 由使用者自行部署。仓库记录了独立的 Go/PostgreSQL 服务端参考实现，包含设备批准、Play Integrity、防重放、审计、主密钥轮换和 `migrate-backend`，支持本机 `local_aead`、AWS KMS、GCP KMS（含 Cloud HSM）和 PKCS#11 HSM。管理操作通过服务端 CLI 完成。
+BYOS 服务由使用方独立实现和运维。本仓库维护取钥、风险事件和业务资源协议，服务端部署与密钥后端的操作说明由对应服务项目维护。
 
 - [BYOS HTTPS 密钥服务接入协议](docs/design/byos-key-server.md)
-- [服务端参考实现与部署](docs/design/byos-key-server-reference.md)
-- [BYOS 本地验证与排障记录](docs/process/byos-local-validation.md)
+- [BYOS 风险事件与撤销验证](docs/design/byos-risk-events-v2.md)
 - [技术内参中的 DEXB 边界](docs/design/internals.md)
 
 ## 工作原理与安全边界
@@ -261,7 +252,7 @@ iOS balanced/strict 会让目标应用直接集成 freeRASP；其 `watcherMail`�
 
 ## 反馈与交流
 
-- 使用问题请先阅读[反馈指南](docs/process/support.md)，再提交 [GitHub Issue](https://github.com/kairowan/Shellsmith/issues)；也可直接在设置页的“问题反馈”区块提交。
+- 使用问题请先阅读[反馈指南](docs/ops/troubleshooting.md#问题反馈)，再提交 [GitHub Issue](https://github.com/kairowan/Shellsmith/issues)；也可直接在设置页的“问题反馈”区块提交。
 - 功能建议可在设置页的“问题反馈”中选择“需求建议”提交，也可使用[需求表单](https://github.com/kairowan/Shellsmith/issues/new?template=feature_request.yml)；已有相同需求可在原 issue 点赞。
 - 安全漏洞请按 [SECURITY.md](SECURITY.md) 私下报告，不公开可利用细节、业务 APK、证书或密码。
 
@@ -272,15 +263,13 @@ iOS balanced/strict 会让目标应用直接集成 freeRASP；其 `watcherMail`�
 | GUI 操作、签名证书、配置位置、CLI 用法 | [使用指南](docs/usage.md) |
 | MCP Server、Agent 集成与工具清单 | [MCP Server](docs/mcp.md) |
 | 安装与运行问题 | [本地排障](docs/ops/troubleshooting.md) |
-| 从源码编译 | [构建指南](docs/ops/build.md)、[环境要求](docs/ops/environment.md) |
+| 从源码编译 | [构建指南](docs/ops/build.md)、[环境要求](docs/ops/build.md#开发环境) |
 | 模块结构、原理与设计 | [文档导航](docs/README.md) |
 | iOS 接入、配置与安全边界 | [iOS 加固实现](docs/design/ios-hardening.md) |
 | BYOS 接入协议、错误码与测试向量 | [BYOS HTTPS 密钥服务](docs/design/byos-key-server.md) |
-| BYOS 服务端部署、KMS/HSM 与运维 | [服务端参考实现](docs/design/byos-key-server-reference.md) |
-| BYOS 本地验证与真实设备排障 | [本地验证记录](docs/process/byos-local-validation.md) |
-| 后续规划 | [路线图](docs/process/roadmap.md) |
+| BYOS 授权与风险撤销 | [协议与验证边界](docs/design/byos-risk-events-v2.md) |
 
-`apps/shield-gui` 是由 Tauri 承载的桌面前端，提供加固、签名、证书和设置界面。`tools/stats-worker` 提供维护统计、错误报告和用户反馈的 JSON 接口。参见[桌面架构](docs/design/gui.md)和[项目维护统计](docs/ops/project-statistics.md)。
+`apps/shield-gui` 是由 Tauri 承载的桌面前端，提供加固、签名、证书和设置界面。`tools/stats-worker` 提供维护统计、错误报告和用户反馈的 JSON 接口。参见[桌面架构](docs/design/internals.md#模块与桌面接线)和[项目维护统计](docs/ops/telemetry.md#维护统计)。
 
 `make release` / `scripts/release-cli.sh` 生成的本地 CLI 包包含 `shield` 和 `shellsmith-mcp`。构建顺序为先 `make build-stub`，再 `make build-cli` 或 `make build-gui`。完整依赖与平台步骤见构建指南。
 

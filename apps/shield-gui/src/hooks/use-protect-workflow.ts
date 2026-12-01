@@ -69,6 +69,8 @@ export function useProtectWorkflow({
   const [xopPvm2PackerPath, setXopPvm2PackerPath] = useState(defaults.xop_pvm2_packer_path);
   const [pvm2RequiredMethods, setPvm2RequiredMethods] = useState("");
   const [nativeVmpEvidence, setNativeVmpEvidence] = useState("");
+  const [nativeSoForceInclude, setNativeSoForceInclude] = useState("");
+  const [offlineKeyOutput, setOfflineKeyOutput] = useState("");
   const [protectedResourceManifest, setProtectedResourceManifest] = useState("");
   const [protectRouteAssets, setProtectRouteAssets] = useState(false);
   const [xopTrueVmpPrefixesText, setXopTrueVmpPrefixesText] = useState(defaults.xop_true_vmp_prefixes.join(", "));
@@ -339,6 +341,8 @@ export function useProtectWorkflow({
         byosProfile?.id ?? null,
         protectRouteAssets,
         protectedResourceManifest.trim() || null,
+        nativeSoForceInclude.split(/[,\s]+/).map((name) => name.trim()).filter(Boolean),
+        runtimeMode === "standard" ? offlineKeyOutput.trim() || null : null,
       );
       setFinishedAt(Date.now());
       setState("done");
@@ -355,7 +359,7 @@ export function useProtectWorkflow({
         setState("idle");
       }
     }
-  }, [byosProfile, aiResistance, autoSignReady, buildInfo, certificate, environmentPolicy, fixedOutputDirectory, input, locale, output, outputDirectoryMode, outputFilenameError, precheck, preflight, protectionProfile, protectRouteAssets, runtimeMode, runtimeUi, sharing, xopPvm2PackerPath, xopTrueVmpPrefixes, pvm2RequiredMethods, nativeVmpEvidence, protectedResourceManifest]);
+  }, [byosProfile, aiResistance, autoSignReady, buildInfo, certificate, environmentPolicy, fixedOutputDirectory, input, locale, output, outputDirectoryMode, outputFilenameError, precheck, preflight, protectionProfile, protectRouteAssets, runtimeMode, runtimeUi, sharing, xopPvm2PackerPath, xopTrueVmpPrefixes, pvm2RequiredMethods, nativeVmpEvidence, protectedResourceManifest, nativeSoForceInclude, offlineKeyOutput]);
 
   const cancel = useCallback(async () => {
     await api.cancelProtect().catch(() => undefined);
@@ -401,6 +405,8 @@ export function useProtectWorkflow({
     setXopTrueVmpPrefixesText,
     pvm2RequiredMethods, setPvm2RequiredMethods,
     nativeVmpEvidence, setNativeVmpEvidence,
+    nativeSoForceInclude, setNativeSoForceInclude,
+    offlineKeyOutput, setOfflineKeyOutput,
     protectedResourceManifest, setProtectedResourceManifest,
     protectRouteAssets, setProtectRouteAssets,
     xopTrueVmpPrefixes,

@@ -81,7 +81,7 @@ pub(crate) struct NativeAlias {
 #[derive(Debug, Default)]
 pub(crate) struct OriginalNativeLibraries {
     pub(crate) abis: HashSet<String>,
-    file_names: HashSet<String>,
+    pub(crate) file_names: HashSet<String>,
 }
 
 #[derive(Debug)]
@@ -252,6 +252,7 @@ pub(crate) fn patch_stub_dex(
 
     let start = matches[0];
     validate_alias_order(&dex[..logical_size], start, alias.body().as_bytes())?;
+    dex.truncate(logical_size);
     dex[start..start + placeholder.len()].copy_from_slice(alias.body().as_bytes());
     fs::write(dex_path, dex).context("写回 Stub DEX Native 别名失败")?;
     patch_dex_header(dex_path).context("修复 Stub DEX header 失败")
@@ -442,6 +443,7 @@ mod tests {
         }
         let size = dex.len() as u32;
         dex[32..36].copy_from_slice(&size.to_le_bytes());
+        dex.extend_from_slice(b"UNCLAIMED_TRAILER:mocikanativeslot");
         fs::write(&dex_path, dex).unwrap();
 
         let original = fs::read(&dex_path).unwrap();
@@ -457,6 +459,7 @@ mod tests {
         let alias = NativeAlias::select_from(0, &HashSet::new()).unwrap();
         patch_stub_dex(&dex_path, &protocol(), &alias).unwrap();
         let patched = fs::read(&dex_path).unwrap();
+        assert_eq!(patched.len(), size as usize);
         assert!(patched
             .windows(16)
             .any(|item| item == alias.body().as_bytes()));

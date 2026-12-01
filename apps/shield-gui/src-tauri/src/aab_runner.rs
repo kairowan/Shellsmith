@@ -39,6 +39,8 @@ pub(crate) struct AabProtectRequest {
     pub(crate) xop_true_vmp_prefixes: Vec<String>,
     pub(crate) pvm2_required_methods: Option<String>,
     pub(crate) native_vmp_evidence: Option<String>,
+    #[serde(default)]
+    pub(crate) native_so_force_include: Vec<String>,
     pub(crate) protected_resource_manifest: Option<String>,
     pub(crate) byos_profile_id: Option<String>,
     #[serde(default)]
@@ -164,6 +166,8 @@ pub(crate) async fn execute_protect_aab(
                 .native_vmp_evidence
                 .map(PathBuf::from)
                 .map(strip_unc_prefix),
+            native_so_force_include: request.native_so_force_include,
+            large_heap: None,
             protect_route_assets: request.protect_route_assets,
             xop_shell_dir: None,
             xop_profile: XopProfileArg::Industry,

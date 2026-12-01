@@ -41,6 +41,7 @@ pub(crate) fn run_protect(args: ResolvedProtectArgs) -> Result<()> {
     }
 
     let opts = ProtectOptions {
+        offline_key_output: args.offline_key_output,
         protected_resource_manifest: args.protected_resource_manifest,
         byos_endpoint: args.byos_endpoint,
         byos_api_key: args.byos_api_key,
@@ -73,6 +74,8 @@ pub(crate) fn run_protect(args: ResolvedProtectArgs) -> Result<()> {
         xop_true_vmp_prefixes: args.xop_true_vmp_prefix,
         pvm2_required_methods: args.pvm2_required_methods,
         native_vmp_evidence: args.native_vmp_evidence,
+        native_so_force_include: args.native_so_force_include,
+        large_heap: args.large_heap,
         protect_route_assets: args.protect_route_assets,
         external_pvm2_dex_dir: None,
         external_pas2_assets_dir: None,
@@ -92,7 +95,7 @@ pub(crate) fn run_protect(args: ResolvedProtectArgs) -> Result<()> {
             "{}",
             contract_event_json(
                 fusion_plan.contract_version,
-                if opts.byos_endpoint.is_some() {
+                if opts.byos_endpoint.is_some() || opts.offline_key_output.is_some() {
                     7
                 } else {
                     fusion_plan.dex_protocol_version
@@ -436,6 +439,7 @@ pub fn run_protect_aab_with_control(
     match args.engine {
         ProtectionEngineArg::Mocika => {
             let protect_opts = ProtectOptions {
+                offline_key_output: None,
                 protected_resource_manifest: args.protected_resource_manifest.clone(),
                 byos_endpoint: args.byos_endpoint.clone(),
                 byos_api_key: resource_api_key,
@@ -471,6 +475,8 @@ pub fn run_protect_aab_with_control(
                 xop_true_vmp_prefixes: args.xop_true_vmp_prefix.clone(),
                 pvm2_required_methods: args.pvm2_required_methods.clone(),
                 native_vmp_evidence: args.native_vmp_evidence.clone(),
+                native_so_force_include: args.native_so_force_include.clone(),
+                large_heap: args.large_heap.and_then(|v| v.as_option()),
                 protect_route_assets: args.protect_route_assets,
                 external_pvm2_dex_dir: (!extra_module_dirs.is_empty())
                     .then_some(extra_modules_root.clone()),

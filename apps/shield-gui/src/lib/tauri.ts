@@ -317,6 +317,7 @@ export type AabProtectRequest = {
   protectedResourceManifest?: string | null;
   byosProfileId?: string | null;
   protectRouteAssets?: boolean;
+  nativeSoForceInclude?: string[];
 };
 
 export type TaskKind = "protect" | "ios_protect" | "sign" | "update";
@@ -460,7 +461,7 @@ export const api = {
     invoke<ApkCheckResult>("check_apk", { path, runtimeMode, certificateId: certificateId ?? null }),
   checkAab: (path: string) => invoke<AabInspection>("check_aab", { path }),
   protectAab: (request: AabProtectRequest) => invoke<void>("protect_aab", { request }),
-  protectApk: (taskId: string, input: string, output: string, runtimeMode: "standard" | "android_api19", environmentPolicy: "compatible" | "strict", protectionProfile: "compat" | "balanced" | "strict", aiResistance: "off" | "balanced" | "high", xopPvm2PackerPath: string | null, xopTrueVmpPrefixes: string[], signedOutput?: string | null, certificateId?: string | null, excludedAbis: string[] = [], sharing: SharingChoice | null = null, runtimeUi: RuntimeUiProtection = defaultRuntimeUi, pvm2RequiredMethods: string | null = null, nativeVmpEvidence: string | null = null, byosProfileId: string | null = null, protectRouteAssets: boolean = false, protectedResourceManifest: string | null = null) =>
+  protectApk: (taskId: string, input: string, output: string, runtimeMode: "standard" | "android_api19", environmentPolicy: "compatible" | "strict", protectionProfile: "compat" | "balanced" | "strict", aiResistance: "off" | "balanced" | "high", xopPvm2PackerPath: string | null, xopTrueVmpPrefixes: string[], signedOutput?: string | null, certificateId?: string | null, excludedAbis: string[] = [], sharing: SharingChoice | null = null, runtimeUi: RuntimeUiProtection = defaultRuntimeUi, pvm2RequiredMethods: string | null = null, nativeVmpEvidence: string | null = null, byosProfileId: string | null = null, protectRouteAssets: boolean = false, protectedResourceManifest: string | null = null, nativeSoForceInclude: string[] = [], offlineKeyOutput: string | null = null) =>
     invoke<void>("protect_apk", {
       request: {
         taskId,
@@ -480,6 +481,8 @@ export const api = {
         nativeVmpEvidence,
         protectRouteAssets,
         protectedResourceManifest,
+        nativeSoForceInclude,
+        offlineKeyOutput,
         byosProfileId,
         excludedAbis,
         certificateId: certificateId ?? null,

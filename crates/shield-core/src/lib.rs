@@ -51,6 +51,7 @@ pub use signing::{
 pub use zipalign::{align_apk, verify_apk_alignment, AlignmentIssue};
 #[cfg(test)]
 mod byos_tests;
+mod offline_key;
 mod remote_key;
 
 pub use remote_key::validate_options as validate_byos_options;

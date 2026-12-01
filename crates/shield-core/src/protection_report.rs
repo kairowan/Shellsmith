@@ -50,6 +50,8 @@ pub(crate) struct MethodReport {
     pub output_sha256: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub native_vmp: Vec<crate::native_vmp::NativeRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub native_so: Vec<serde_json::Value>,
 }
 
 /// 仅允许固定分类和数量进入可分享摘要，原始原因只保存在本地逐方法报告。
