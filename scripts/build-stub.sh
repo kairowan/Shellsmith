@@ -554,6 +554,12 @@ if [ "$BYOS_CAPABILITY" = "true" ]; then
         "shield-stub/build/outputs/resources/$BYOS_RESOURCE" \
         "shield-stub/build/outputs/resources/${BYOS_RESOURCE%.zip}-memory-required.zip" \
         --component-factory "$OBF_STUB_FACTORY"
+    if [ "$BYOS_AUTH" = "device_approval" ]; then
+        python3 scripts/prepare-native-memory-resources.py \
+            "shield-stub/build/outputs/resources/resources-byos-memory-required.zip" \
+            "shield-stub/build/outputs/resources/resources-byos-native-memory-required.zip" \
+            --sdk "$ANDROID_SDK" --ndk "$ANDROID_NDK_PATH"
+    fi
     exit 0
 fi
 

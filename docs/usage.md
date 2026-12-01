@@ -547,7 +547,7 @@ DEX 文件经 Zstd 压缩后体积通常会明显减小。新产物统一使用�
 
 ### BYOS 业务 SO 内存候选
 
-完成 BYOS 运行时构建后，可显式生成配套资源：
+`make build-byos` 同时生成配套的 SO 内存候选，仍需显式选择使用；也可从必须内存 DEX 资源重新生成：
 
 ```bash
 python3 scripts/prepare-native-memory-resources.py \

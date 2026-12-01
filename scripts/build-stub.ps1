@@ -12,6 +12,7 @@ param(
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
+$previousPythonUtf8 = $env:PYTHONUTF8
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $byosRuntime = $env:MOCIKA_BYOS_RUNTIME -eq "1"
 $byosPlay = $byosRuntime -and $env:MOCIKA_BYOS_PLAY_INTEGRITY -eq "1"
@@ -70,6 +71,8 @@ Write-Host ""
 # 检查项目根目录
 Push-Location $ProjectRoot
 try {
+# Python 工具统一使用 UTF-8，结束后恢复调用环境。
+$env:PYTHONUTF8 = "1"
 
 if (-not (Test-Path "Cargo.toml") -or -not (Test-Path "shield-stub")) {
     Err "请在项目根目录运行此脚本"
@@ -530,6 +533,9 @@ if ($byosRuntime) {
     Copy-Item $resourcesZip (Join-Path $sharedOutput $byosName) -Force
     Success "BYOS 资源已生成: $byosName"
     Run $python.Source @("scripts/prepare-memory-required-resources.py", (Join-Path $sharedOutput $byosName), (Join-Path $sharedOutput ($byosName.Replace(".zip", "-memory-required.zip"))), "--component-factory", $obfStubFactory)
+    if (-not $byosPlay) {
+        Run $python.Source @("scripts/prepare-native-memory-resources.py", (Join-Path $sharedOutput "resources-byos-memory-required.zip"), (Join-Path $sharedOutput "resources-byos-native-memory-required.zip"), "--sdk", $androidSdk, "--ndk", $ndkPath)
+    }
     return
 }
 
@@ -600,5 +606,6 @@ Write-Host "  示例: .\target\release\shield.exe -i input.apk -o output.apk"
 Write-Host ""
 
 } finally {
+    $env:PYTHONUTF8 = $previousPythonUtf8
     Pop-Location
 }
