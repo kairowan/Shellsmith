@@ -388,7 +388,7 @@ if [ -n "$ANDROID_JAR" ]; then
     API_STAGE="$TEMP_DIR/runtime-api"
     API_JAR="$PROJECT_ROOT/$OUTPUT_DIR/mocika-play-delivery-api.jar"
     mkdir -p "$API_STAGE"
-    javac --release 8 -classpath "$ANDROID_JAR" -d "$API_STAGE" \
+    javac --release 8 -encoding UTF-8 -classpath "$ANDROID_JAR" -d "$API_STAGE" \
         "$API_SOURCE/MocikaPlayDelivery.java" "$API_SOURCE/MocikaProtectedResources.java" \
         "$API_SOURCE/MocikaInstallationProof.java"
     rm -f "$API_JAR"

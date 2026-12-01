@@ -366,7 +366,7 @@ try {
         $apiStage = Join-Path $tempDir "runtime-api"
         $apiJar = Join-Path $OutputDir "mocika-play-delivery-api.jar"
         New-Item -ItemType Directory -Path $apiStage | Out-Null
-        Run "javac" @("--release", "8", "-classpath", $androidJar,
+        Run "javac" @("--release", "8", "-encoding", "UTF-8", "-classpath", $androidJar,
             "-d", $apiStage, (Join-Path $apiSource "MocikaPlayDelivery.java"),
             (Join-Path $apiSource "MocikaProtectedResources.java"),
             (Join-Path $apiSource "MocikaInstallationProof.java"))
