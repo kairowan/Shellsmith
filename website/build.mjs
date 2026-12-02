@@ -2,6 +2,7 @@ import { readFile, writeFile, mkdir, cp, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const requireGui = createRequire(path.join(root, 'apps/shield-gui/package.json'));
@@ -93,10 +94,6 @@ export function renderDocument(markdown, source) {
   return { html, headings, sections, title: headings[0]?.text ?? 'Shellsmith 文档' };
 }
 
-const icon = (name) => ({
-  arrow: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-}[name]);
-
 export async function build() {
   const response = await fetch('https://api.github.com/repos/kairowan/Shellsmith/releases/latest', {
     headers: process.env.GITHUB_TOKEN ? { Authorization: 'Bearer ' + process.env.GITHUB_TOKEN } : {},
@@ -114,8 +111,10 @@ export async function build() {
   };
   const layout = await readFile(path.join(root, 'website/layout.html'), 'utf8');
   const home = await readFile(path.join(root, 'website/index.html'), 'utf8');
+  const assets = await Promise.all(['site.css', 'site.js'].map((file) => readFile(path.join(root, 'website', file))));
   const replacements = {
     BASE: base, VERSION: escape(version), YEAR: new Date().getUTCFullYear(),
+    ASSET_VERSION: createHash('sha256').update(Buffer.concat(assets)).digest('hex').slice(0, 12),
     DOWNLOAD_MAC: download('_macos_universal.dmg'), DOWNLOAD_WINDOWS: download('_windows_x64_setup.exe'),
     DOWNLOAD_LINUX: download('_linux_amd64.AppImage'), DOWNLOAD_DEB: download('_linux_amd64.deb'),
   };
@@ -127,6 +126,7 @@ export async function build() {
   await rm(output, { recursive: true, force: true });
   await mkdir(path.join(output, 'assets'), { recursive: true });
   for (const file of ['site.css', 'site.js']) await cp(path.join(root, 'website', file), path.join(output, 'assets', file));
+  for (const file of ['product-light.png', 'product-dark.png']) await cp(path.join(root, 'website/assets', file), path.join(output, 'assets', file));
   await cp(path.join(root, 'apps/shield-gui/src-tauri/icons/png/128x128.png'), path.join(output, 'assets/icon.png'));
   await cp(path.join(root, 'apps/shield-gui/src-tauri/icons/png/512x512.png'), path.join(output, 'assets/brand.png'));
   await writeFile(path.join(output, '.nojekyll'), '');
@@ -170,7 +170,7 @@ export async function build() {
   }
   await writeFile(path.join(output, 'search.json'), JSON.stringify(search));
   await writeFile(path.join(output, '404.html'), page(
-    '<main id="main" class="not-found"><p class="version-note">404</p><h1>这条路径没有找到页面</h1><p>可以返回首页，或搜索文档查找所需内容。</p><a class="button primary" href="' + base + '">返回首页 ' + icon('arrow') + '</a></main>',
+    '<main id="main" class="not-found"><p class="version-note">404</p><h1>这条路径没有找到页面</h1><p>可以返回首页，或搜索文档查找所需内容。</p><a class="button button-primary" href="' + base + '">返回首页</a></main>',
     { TITLE: '页面未找到 · Shellsmith', DESCRIPTION: '返回 Shellsmith 官网或搜索文档。', CANONICAL: base, BODY_CLASS: 'error-page', DOC_ACTIVE: '' },
   ));
   await writeFile(path.join(output, 'sitemap.xml'), '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +

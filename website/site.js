@@ -6,7 +6,7 @@ let theme = ['light', 'dark'].includes(storedTheme) ? storedTheme : (matchMedia(
 function applyTheme() {
   document.documentElement.dataset.theme = theme;
   themeButton.setAttribute('aria-label', '切换到' + (theme === 'dark' ? '浅色' : '深色') + '主题');
-  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#0e2230' : '#f6f9fc';
+  document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#101c2b' : '#f6f9fb';
 }
 applyTheme();
 themeButton.addEventListener('click', () => {
@@ -121,7 +121,7 @@ for (const pre of document.querySelectorAll('pre')) {
   });
   pre.append(button);
 }
-const tabs = [...document.querySelectorAll('[data-code-tab]')];
+const tabs = [...document.querySelectorAll('[role="tab"]')];
 function activateTab(selected) {
   for (const tab of tabs) {
     const active = tab === selected;
