@@ -24,6 +24,7 @@ export const groups = [
     ['docs/ops/troubleshooting.md', '常见问题与排障'],
   ]],
   ['保护与授权', [
+    ['docs/native-so.md', 'Android SO 加固'],
     ['docs/design/ios-hardening.md', 'iOS 工程接入'], ['docs/design/byos-key-server.md', 'BYOS 密钥服务'],
     ['docs/design/protected-resource-protocol.md', '业务资源保护'],
     ['docs/design/byos-risk-events-v2.md', '风险事件与撤销'],
@@ -139,7 +140,7 @@ export async function build() {
   };
   await writePage(base, page(fill(home, replacements), {
     TITLE: 'Shellsmith · Android 与 iOS 应用加固',
-    DESCRIPTION: '在本机完成 Android 与 iOS 应用加固、签名和产物验证。支持桌面 GUI、CLI、MCP 及自建 BYOS 密钥服务。',
+    DESCRIPTION: '在本机完成 Android APK/AAB 的 DEX 与 Native SO 加固、iOS 工程保护、签名和产物验证。支持桌面 GUI、CLI、MCP 及自建 BYOS 密钥服务。',
     CANONICAL: base, BODY_CLASS: 'home-page', DOC_ACTIVE: '',
   }));
   const search = [];

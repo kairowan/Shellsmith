@@ -69,13 +69,13 @@ Android 侧提供 APK/AAB 的 DEX 加密、证书绑定、PVM2 方法虚拟化�
 
 ### Android SO 加固
 
-在 **加固** 页面选择已签名 APK，将保护级别设为 **严格代码保护（需 PVM2）**，使用内置 PVM2 Packer 并填写自有业务类前缀或关键方法清单。需要 Java 17+。加固时会加密符合条件的业务 `.so` 函数区域，由壳在运行时解密加载。若同名库的任一 ABI 缺少可安全处理的函数符号或含有不兼容的重定位，该库会整体跳过。加固后查看日志中的加密和跳过统计，并在目标设备验证 JNI 与业务功能。
+在 **加固** 页面选择已签名 APK，将保护级别设为 **严格代码保护（需 PVM2）**，使用内置 Packer 并填写自有业务类前缀或关键方法清单。需要 Java 17+。符合条件的业务 `.so` 会执行 PSO4 函数区域加密，运行时校验后解密加载；同名库按全部 ABI 一起保护或跳过。
 
-处理 AAB 时，在 **AAB · Google Play** 中选择 **严格保护（PVM2 + PAS2 + PSO4）**。多模块 AAB 的 Native 库必须满足模块保护校验才能生成产物。[使用指南](docs/usage.md#aab-加固与分发边界)
+处理 AAB 时，在 **AAB · Google Play** 中选择 **严格保护** 档。多模块 Native 库必须满足覆盖检查才能出包。完整 GUI/CLI 步骤、`--native-so-force-include`、跳过原因、逐库报告、明文缓存及 Native VMP 区别见 **[SO 加固指南](docs/native-so.md)**。
 
 APK 重打包会保留原有 `android:extractNativeLibs` 设置。显式设为 `false` 时，包内 `.so` 保持不压缩并按 16 KB 对齐。目标设备所需的 ELF 段对齐仍取决于各库的构建产物。[Native 库打包说明](docs/design/internals.md#native-打包与任务别名)
 
-**独立 SO 和 Android 工程 `jniLibs` 目录的加固入口仍在开发中**，1.11.0 发布包尚未提供。
+当前入口处理 APK/AAB 内的库，没有直接导入独立 SO 或 `jniLibs` 目录的加固入口。有业务源码时，可先按 [Native VMP SDK](native-vmp/README.md) 编译，再叠加 PSO4。
 
 ### iOS 加固流程
 

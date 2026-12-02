@@ -13,19 +13,24 @@
         <img class="product-image product-light" src="{{BASE}}assets/product-light.png" width="1770" height="1185" alt="Shellsmith 真实桌面界面，浅色模式下的 Android APK 加固空状态，包含加固、签名和证书导航。">
         <img class="product-image product-dark" src="{{BASE}}assets/product-dark.png" width="1770" height="1185" alt="Shellsmith 真实桌面界面，深色模式下的 Android APK 加固空状态，包含加固、签名和证书导航。">
       </div>
-      <figcaption class="product-caption"><span>桌面界面示意，真实前端空状态（局部）</span><span>应用与签名资料由你在本机管理</span></figcaption>
+      <figcaption class="product-caption"><span>现有软件空状态截图，玻璃外框为网页效果</span><span>应用与签名资料由你在本机管理</span></figcaption>
     </figure>
   </section>
   <section class="capabilities wrap" id="capabilities" aria-labelledby="cap-title">
     <div class="section-intro"><h2 id="cap-title">保护路径，<br>按你的应用选择。</h2><p>从 Android 安装包到 iOS 源码工程，<br>选择合适的入口，清楚每一步的保护范围。</p></div>
     <div class="tabs" role="tablist" aria-label="保护路径">
       <button type="button" id="tab-android" role="tab" aria-selected="true" aria-controls="panel-android" tabindex="0">Android</button>
+      <button type="button" id="tab-native-so" role="tab" aria-selected="false" aria-controls="panel-native-so" tabindex="-1">SO 加固</button>
       <button type="button" id="tab-ios" role="tab" aria-selected="false" aria-controls="panel-ios" tabindex="-1">iOS</button>
       <button type="button" id="tab-sign" role="tab" aria-selected="false" aria-controls="panel-sign" tabindex="-1">签名与验证</button>
     </div>
     <div class="tabpanel" id="panel-android" role="tabpanel" aria-labelledby="tab-android" tabindex="0">
       <div class="tab-copy"><h3>从安装包开始，<br>把保护带入交付。</h3><p>处理 APK 与 AAB，按配置接入代码保护与运行时能力，再完成签名和报告核对。</p><ul class="feature-list"><li>DEX 加密</li><li>PVM2 方法虚拟化</li><li>符合条件的 Native SO 保护</li></ul><a class="text-link" href="{{BASE}}docs/usage/">查看 Android 使用文档</a></div>
       <div class="path-visual" aria-label="Android 保护流程示意"><div class="file-pair"><div class="file-tile">.apk</div><div class="file-tile">.aab</div></div><div class="path-line" aria-hidden="true"></div><div class="protection-layer"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 4c-4 4-9 5-13 6v11c0 8 7 13 13 16 6-3 13-8 13-16V10c-4-1-9-2-13-6Z"/><path d="m14 20 4 4 8-9"/></svg><span>代码保护与运行时接入</span></div><p class="visual-caption">保护流程示意，具体覆盖以最终报告为准</p></div>
+    </div>
+    <div class="tabpanel" id="panel-native-so" role="tabpanel" aria-labelledby="tab-native-so" tabindex="0" hidden>
+      <div class="tab-copy"><h3>为业务 Native 库，<br>增加一层代码保护。</h3><p>严格模式对 APK/AAB 内符合条件的 SO 函数区域进行 PSO4 加密，运行时校验密文并解密加载，逐库记录保护结果与跳过原因。</p><ul class="feature-list"><li>函数区域加密</li><li>密文完整性校验</li><li>四 ABI 与逐库报告</li></ul><a class="text-link" href="{{BASE}}docs/native-so/">阅读 SO 加固指南</a></div>
+      <div class="path-visual" aria-label="SO 保护流程示意"><div class="file-pair"><div class="file-tile">.so</div><div class="file-tile">PSO4</div></div><div class="path-line" aria-hidden="true"></div><div class="protection-layer"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M20 4c-4 4-9 5-13 6v11c0 8 7 13 13 16 6-3 13-8 13-16V10c-4-1-9-2-13-6Z"/><path d="m14 20 4 4 8-9"/></svg><span>校验、解密与加载</span></div><p class="visual-caption">随 APK/AAB 严格保护执行，实际范围以报告为准</p></div>
     </div>
     <div class="tabpanel" id="panel-ios" role="tabpanel" aria-labelledby="tab-ios" tabindex="0" hidden>
       <div class="tab-copy"><h3>从源码工程接入，<br>保留自己的构建节奏。</h3><p>在独立工程副本中接入 Swift Confidential 与 freeRASP，再执行 Archive 和导出。需要 macOS 与完整 Xcode。</p><ul class="feature-list"><li>独立工程副本</li><li>保护组件接入</li><li>Archive 与导出</li></ul><a class="text-link" href="{{BASE}}docs/design/ios-hardening/">查看 iOS 接入文档</a></div>
@@ -49,6 +54,7 @@
   <section class="questions wrap" aria-labelledby="faq-title">
     <div class="questions-intro"><h2 id="faq-title">开始前，<br>先把边界说清楚。</h2><p>保护能力与使用条件同样重要。<br>把配置和验证留在自己的掌控中。</p></div>
     <div class="faq">
+      <details><summary>可以直接加固单个 SO 文件吗？</summary><p>当前通过 APK/AAB 严格保护处理其中的业务 SO，没有直接导入单个 SO 或 jniLibs 目录的独立入口。有业务源码时，也可先接入 Native VMP SDK，再叠加 PSO4。配置、跳过原因和报告查看见<a href="{{BASE}}docs/native-so/">SO 加固指南</a>。</p></details>
       <details><summary>iOS 需要准备什么？</summary><p>需要应用的源码工程、macOS 和完整 Xcode。Shellsmith 在独立工程副本中接入 Swift Confidential 与 freeRASP，再 Archive 和导出，不是直接处理一个现成的 IPA。</p></details>
       <details><summary>离线密钥与 BYOS 如何选择？</summary><p>默认离线密钥便于本机使用，但包内离线密钥不提供静态机密性。需要包外密钥服务时，可以接入自建 HTTPS BYOS。请按自己的应用与分发场景阅读<a href="{{BASE}}docs/design/byos-key-server/">密钥服务文档</a>。</p></details>
       <details><summary>怎样确认实际保护范围？</summary><p>按应用配置执行后，核对最终保护报告与签名产物，并在目标设备上验证兼容性。加固用于提高分析与篡改成本，不承诺应用无法被逆向。</p></details>

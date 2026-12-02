@@ -109,6 +109,10 @@ shield protect -i input.apk -o output.apk --exclude-abis armeabi,mips,mips64
 GUI 会在应用启动时检测一次本机 Java 环境，并将结果缓存到全局状态中；若未检测到完整 JDK 8+，或缺少 `keytool`，加固、签名、Alias 识别会直接阻断并给出明确提示。运行流程不依赖 `javac`。
 如果应用启动后你又安装或切换了 JDK，可在关于页手动点击“重新检测环境”刷新状态。
 
+### Android SO 加固
+
+在 APK/AAB 的严格代码保护中，可对符合条件的 Native 库启用 PSO4 函数区域加密。完整步骤、强制纳入选项及逐库报告见 [SO 加固指南](native-so.md)。
+
 ### iOS 源码工程加固
 
 iOS 完整构建要求 macOS、完整 Xcode、可用的 Apple Team 和 Provisioning Profile。Shellsmith 会自动发现常见位置的完整 Xcode，即使系统 `xcode-select` 暂时仍指向 Command Line Tools，也会对本次任务使用发现到的 Xcode；Windows/Linux 可以查看静态检查结果，但不能 Archive 或导出 IPA。
@@ -231,13 +235,7 @@ PVM2 自 v7 起已支持普通/复杂条件分支、`switch`、异常表与 `thr
 
 这些是按 DEX 描述符、方法指令和 Android 生命周期边界计算的通用规则，不依赖某个业务包名或某个应用的类名。PVM2 对对象接收者执行路径敏感的控制流保护：`if-eqz`/`if-nez` 已证明非空的路径可以继续虚拟化，多个路径合流时只保留所有路径都能证明的非空事实；直线调用仍保持 ART 与 PVM2 相同的空接收者异常语义。跨分支或异常边界、又无法证明非空的接收者记为 `nullable_receiver` 并保留 ART，本地创建且可证明非空的对象仍可继续虚拟化。静态调用不会被误当作需要接收者证明的实例调用。工具对无法证明语义等价的方法失败关闭并保留 ART；这能显著降低兼容风险，但不能对任意第三方 APK、厂商 ROM 或未提供的业务 Native SDK 做绝对“零崩溃”保证，正式发布仍需用目标 APK 和设备矩阵回归。
 
-业务 `.so` 的 APK 后处理层是“按库策略选择 + ELF 符号函数边界静态加密 + PSO4 认证密钥表 + 私有目录按函数区域解密加载”，能够提高直接静态反汇编成本。加密使用 PSO4 区域协议：每个函数区域以库密钥、库名、ELF class/machine 和区域偏移/长度为输入，经 HKDF-SHA256 派生独立 ChaCha20 子密钥并从计数器 0 加密，不同区域和 ABI 不复用密钥流。任一 ABI 缺少安全函数符号、含不安全重定位、超预算或属于系统/壳/高风险运行库时，整个同名库会跳过并计入报告，避免只加密部分 ABI。它仍是函数粒度的静态保护。
-
-新严格产物使用 PSO4：GCM 认证的密钥表包含格式标识、库名、密钥和各 ABI 整份密文的 SHA-256；运行时匹配摘要后才解析、解密 SO。密文头部、代码或其他字节改变均拒绝。严格加固要求资源声明 `native_so_format=4`，旧 Runtime 或仅输出 PSO2/PSO3 的旧 Packer 会中止，需同时重建资源和打包器。运行时保留旧 PSOK/PSO2/PSO3 读取，但旧 PSO3 表仍按旧 RC4 区域协议解密，仅用于兼容既有产物，不应继续生成。
-
-该校验不消除运行期明文文件，也不阻止已控制进程修改已加载内存。DEXB v6 的包内材料可离线恢复密钥，其边界保持不变；PSO4 不将包内公开材料变成包外秘密。
-
-受保护同名库的 `System.load(path)` 只接受经认证的 `MSNR` 归档引用。应用私有目录中的同名旧 ELF、升级遗留的解压缓存或其他非引用文件不会被当作认证输入，而是直接抛出 `SecurityException`，不再回退到未认证的绝对路径加载。原生归档转换还要求每个归档库都有可接管的直接加载入口或 DEX 库名引用；检测到反射、方法句柄或无法确认的入口时构建失败，而不是在设备运行期才发现 `UnsatisfiedLinkError`。
+APK/AAB 内的业务 SO 在 strict 流程中按库策略执行 PSO4 函数区域加密。GUI/CLI 操作、强制纳入、多 ABI 跳过规则、认证加载与明文缓存、机密性边界统一见 [Android SO 加固指南](native-so.md)；不将它与源码级 Native VMP 混为一谈。
 
 v8 新增经认证的声明参数类型表，修复把 `Object` 传入的 `Integer`、`Long` 等包装引用误拆箱的问题。非空推导同时覆盖真实异常边和 `instanceof` 成功分支。新产物须配套当前 Packer 与标准运行时，旧 APK 需要重新加固才能获得修复。
 
@@ -589,7 +587,7 @@ shield protect --input input.apk --output protected.apk \
 
 `protect-aab` 接受同一参数，其他 AAB 签名/工具参数保持原用法。GUI 在 PVM2 设置中选择“关键方法清单”。API19 兼容资源仍不支持 PVM2。
 
-原生库默认按安全策略跳过系统/行业运行时、路径敏感和超预算库。确需保护已人工验证的业务库时，可重复传入 `--native-so-force-include libfoo.so`（逗号分隔也接受）；它覆盖行业/路径敏感/单文件及总预算跳过，但不覆盖显式 exclude、不安全重定位、缺少 ELF 函数符号等硬性失败条件。强制纳入会增大 APK 并要求该库的实际加载路径仍经过受支持的 `System.loadLibrary`/`System.load`；未验证的第三方库不应仅因“能加密”就强制纳入。历史录音 APK 的 39 个 APK 库和 7 个归档库已在强制纳入后全部完成保护，但仍需按目标业务逐库回归。
+需调整 SO 选择范围时，使用 `--native-so-force-include`，具体边界和跳过原因见 [SO 强制纳入与跳过原因](native-so.md#强制纳入与跳过原因)。
 
 启用 PVM2 的成功输出旁会生成 `protected.apk.protection.json` 或 `protected.aab.protection.json`。统计分别展示转换成功率、选中方法覆盖率、原始指令字节覆盖率和必保方法覆盖率；未声明必保方法时该指标为 `null`，不记为 100%。这些百分比仅针对选择范围，不代表整个应用。报告包含逐方法原因、最终索引与产物摘要，不包含密钥或明文镜像，也不进入安装包。
 
