@@ -1,6 +1,6 @@
 # Shellsmith 文档
 
-从 [README](../README.md) 或[使用指南](usage.md)开始。历史版本交给[发布记录](../.github/release-notes/versions/)与 Git；不维护路线图、逐轮日记或重复设计说明。
+从[官网](https://kairowan.github.io/Shellsmith/)、[在线文档](https://kairowan.github.io/Shellsmith/docs/)、[README](../README.md)或[使用指南](usage.md)开始。在线文档由本目录自动生成，不另存正文。历史版本交给[发布记录](../.github/release-notes/versions/)与 Git；不维护路线图、逐轮日记或重复设计说明。
 
 | 需要了解 | 文档 |
 |---|---|

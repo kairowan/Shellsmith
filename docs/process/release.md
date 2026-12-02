@@ -1,5 +1,21 @@
 # 发布与版本管理
 
+## 官网与文档站
+
+公开入口为 <https://kairowan.github.io/Shellsmith/>，文档在 `/Shellsmith/docs/`。`.github/workflows/pages.yml` 在官网或文档变更、正式版本发布时生成并部署网站；PR 只构建和检查，不发布。仓库 GitHub Pages 使用 GitHub Actions 作为发布来源。
+
+网站复用桌面前端已安装的 React Markdown 与 GFM 渲染依赖。正文只维护在 `docs/`，在 `website/build.mjs` 中维护导航分组；下载链接从最新正式 Release 的实际资产生成。新文档没有加入导航、站内链接或锚点失效时，检查会阻止部署。
+
+```bash
+npm ci --prefix apps/shield-gui
+node website/build.mjs
+node website/check.mjs
+node apps/shield-gui/node_modules/vite/bin/vite.js preview --outDir target/website \
+  --base /Shellsmith/ --host 127.0.0.1 --port 4173
+```
+
+本地打开 <http://127.0.0.1:4173/Shellsmith/>。生成目录为 `target/website/`，不提交生成的 HTML。网站提供静态文档、站内搜索和官方下载入口；统计和报错后台继续由既有服务承担。
+
 ## 版本号语义
 
 稳定版本号格式：`major.minor.patch`（如 `1.2.3`）。预发布版本允许 SemVer 后缀，例如 `1.2.0-rc.1`。

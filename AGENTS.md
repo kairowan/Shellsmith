@@ -148,7 +148,7 @@ GUI 自动维护的应用级配置固定使用 `config.toml`。证书列表、�
 
 | 仓库 | homepage |
 |------|----------|
-| `kairowan/Shellsmith` | 留空；README 与 Releases 已覆盖用户入口，不维护重复的独立站点 |
+| `kairowan/Shellsmith` | `https://kairowan.github.io/Shellsmith/`；官网与文档站复用现有 `docs/`，下载指向 GitHub Releases，不另存一套文档正文 |
 
 ### Topics
 

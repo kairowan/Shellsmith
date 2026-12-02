@@ -4,6 +4,7 @@
   <p><strong>Android 与 iOS 应用加固工具</strong></p>
   <p>离线 / 在线双密钥 · Android 与 iOS 加固 · 签名一体化</p>
   <p>简体中文 | <a href="README.en.md">English</a></p>
+  <p><a href="https://kairowan.github.io/Shellsmith/">项目官网</a> · <a href="https://kairowan.github.io/Shellsmith/docs/">在线文档</a> · <a href="https://github.com/kairowan/Shellsmith/releases/latest">下载</a></p>
   <p>
     <a href="https://github.com/kairowan/Shellsmith/releases/latest"><img src="https://img.shields.io/github/v/release/kairowan/Shellsmith?style=flat-square&label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC&color=6366f1" alt="最新版本"></a>
     <a href="https://github.com/kairowan/Shellsmith/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/kairowan/Shellsmith/ci.yml?branch=main&style=flat-square&label=CI" alt="CI"></a>

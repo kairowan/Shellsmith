@@ -59,7 +59,7 @@ jobs:
           run_checks=false
           while IFS= read -r changed_file; do
             case "$changed_file" in
-              docs/*|*.md|LICENSE|LICENSE.*)
+              docs/*|website/*|.github/workflows/pages.yml|*.md|LICENSE|LICENSE.*)
                 ;;
               *)
                 run_checks=true
