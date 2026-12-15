@@ -114,7 +114,13 @@ jobs:
           set -euo pipefail
           api=${SHARD%%-*}
           image="system-images;android-$api;google_apis;x86_64"
-          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          # 每次重新创建设备节点时，都只授予当前运行用户访问权。
+          printf 'KERNEL=="kvm", OWNER="%s", MODE="0600", OPTIONS+="static_node=kvm"\n' "$(id -un)" |
+            sudo tee /etc/udev/rules.d/99-shellsmith-lab-kvm.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -r /dev/kvm && test -w /dev/kvm
           sdkmanager "build-tools;35.0.0" "platform-tools" emulator "$image" > /dev/null
           echo "LAB_DATA=$(mktemp -d)" >> "$GITHUB_ENV"
       - name: 原包、重签、加固三组对照

@@ -46,6 +46,8 @@ def emulator(log, home, avd, api, variant):
             continue
     else:
         raise RuntimeError("没有空闲模拟器端口")
+    print(avd, "检查硬件加速", flush=True)
+    subprocess.run([SDK / "emulator/emulator", "-accel-check"], check=True, timeout=20, env=env)
     with log.open("w") as f:
         gpu = "software" if api == 28 else "swiftshader"
         proc = subprocess.Popen([SDK / "emulator/emulator", "-avd", avd, "-port", str(PORT),
@@ -58,7 +60,7 @@ def emulator(log, home, avd, api, variant):
                 if proc.poll() is not None:
                     # 只记录启动阶段的模拟器错误，不输出应用日志或界面内容。
                     errors = [line[:300] for line in log.read_text(errors="replace").splitlines()
-                              if line.startswith(("ERROR", "FATAL", "PANIC"))]
+                              if line.startswith(("ERROR", "FATAL", "PANIC")) or "acceleration status" in line]
                     raise RuntimeError(f"{avd} 提前退出 {proc.returncode} {errors[-3:]}")
                 try:
                     if adb("shell", "getprop", "sys.boot_completed", timeout=5) == "1":
