@@ -71,3 +71,32 @@ class ReleaseRegression(unittest.TestCase):
                 report = self.report()
                 self.assertFalse(report["all_passed"])
                 self.assertEqual(report["totals"]["失败"], 1)
+
+    def test_三组模拟器独立创建与回收(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+
+        names = []
+        homes = []
+
+        def create(log, home, avd, api, variant):
+            from contextlib import nullcontext
+            from unittest.mock import Mock
+            self.assertTrue(home.is_dir())
+            self.assertEqual(api, 35)
+            self.assertTrue(avd.endswith(variant))
+            names.append(avd)
+            homes.append(home)
+            return nullcontext(Mock(**{"poll.return_value": None}))
+
+        row = dict(app=self.apps[0], activity=None, baseline="a" * 64, protected="b" * 64)
+        with patch.object(device, "DATA", self.root), patch.object(device, "emulator", create), \
+                patch.object(device, "shell", return_value="35"), \
+                patch.object(device, "adb", side_effect=lambda *args: names[-1]), \
+                patch.object(device, "test_one") as check:
+            cases = list(device.smoke([row], 35))
+        self.assertEqual([case[1] for case in cases], list(lab.VARIANTS))
+        self.assertEqual(check.call_count, 3)
+        self.assertEqual(len(set(names)), 3)
+        self.assertEqual(len(set(homes)), 3)
+        self.assertFalse(any(home.exists() for home in homes))
