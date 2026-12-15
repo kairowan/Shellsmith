@@ -5,13 +5,13 @@ import os
 import re
 import socket
 import subprocess
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 
 from build import SDK, run
 from catalog import DATA, PACKAGE, MIB, digest, reserve, save
 
-AVD = "ShellsmithLab35"
 PORT = None
 CALC = "com.darkempire78.opencalculator"
 VARIANTS = ("original", "baseline", "protected")
@@ -26,13 +26,15 @@ def shell(*args):
 
 
 @contextmanager
-def emulator(log):
+def emulator(log, home, avd, api, variant):
     reserve(2048 * MIB)
-    home = DATA / "avd"
-    if not (home / (AVD + ".ini")).exists():
-        raise RuntimeError("缺少专用 AVD")
+    env = dict(os.environ, ANDROID_AVD_HOME=str(home), ANDROID_SDK_ROOT=str(SDK))
+    subprocess.run(["avdmanager", "create", "avd", "-n", avd, "-p", home / avd,
+                    "-k", f"system-images;android-{api};google_apis;x86_64"],
+                   input="no\n", text=True, check=True, env=env, timeout=90,
+                   stdout=subprocess.DEVNULL)
     global PORT
-    for port in range(5582, 5553, -2):
+    for port in range(5582 - 2 * VARIANTS.index(variant), 5553, -6):
         try:
             with socket.socket() as console, socket.socket() as bridge:
                 console.bind(("127.0.0.1", port))
@@ -43,10 +45,9 @@ def emulator(log):
             continue
     else:
         raise RuntimeError("没有空闲模拟器端口")
-    env = dict(os.environ, ANDROID_AVD_HOME=str(home), ANDROID_SDK_ROOT=str(SDK))
     with log.open("w") as f:
-        gpu = "software" if AVD == "ShellsmithLab28" else "swiftshader"
-        proc = subprocess.Popen([SDK / "emulator/emulator", "-avd", AVD, "-port", str(PORT),
+        gpu = "software" if api == 28 else "swiftshader"
+        proc = subprocess.Popen([SDK / "emulator/emulator", "-avd", avd, "-port", str(PORT),
                                  "-read-only", "-no-snapshot", "-no-window", "-no-boot-anim",
                                  "-no-audio", "-camera-back", "none", "-gpu", gpu],
                                 stdout=f, stderr=subprocess.STDOUT, env=env)
@@ -54,7 +55,10 @@ def emulator(log):
             deadline = time.monotonic() + 180
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
-                    raise RuntimeError(f"模拟器提前退出，详见 {log}")
+                    # 只记录启动阶段的模拟器错误，不输出应用日志或界面内容。
+                    errors = [line[:300] for line in log.read_text(errors="replace").splitlines()
+                              if line.startswith(("ERROR", "FATAL", "PANIC"))]
+                    raise RuntimeError(f"{avd} 提前退出 {proc.returncode} {errors[-3:]}")
                 try:
                     if adb("shell", "getprop", "sys.boot_completed", timeout=5) == "1":
                         break
@@ -63,7 +67,7 @@ def emulator(log):
                 time.sleep(2)
             else:
                 raise RuntimeError("模拟器启动超时")
-            if adb("emu", "avd", "name").splitlines()[0] != AVD or shell("getprop", "ro.kernel.qemu") != "1":
+            if adb("emu", "avd", "name").splitlines()[0] != avd or shell("getprop", "ro.kernel.qemu") != "1":
                 raise RuntimeError("实验模拟器身份不匹配")
             shell("svc", "wifi", "disable")
             shell("svc", "data", "disable")
@@ -74,8 +78,14 @@ def emulator(log):
             yield proc
         finally:
             if proc.poll() is None:
-                proc.terminate()
-                proc.wait(timeout=45)
+                try:
+                    if adb("emu", "avd", "name", timeout=5).partition("\n")[0] != avd:
+                        raise RuntimeError("模拟器身份已改变")
+                    adb("emu", "kill", timeout=10)
+                    proc.wait(timeout=30)
+                except (RuntimeError, subprocess.TimeoutExpired):
+                    proc.terminate()
+                    proc.wait(timeout=45)
 
 
 def tree(pkg):
@@ -205,11 +215,9 @@ def test_one(path, expected, pkg, activity, result):
 
 
 def smoke(rows, api):
-    global AVD
     if api not in (28, 35):
         raise ValueError("仅支持专用 API 28 / 35 模拟器")
-    AVD = f"ShellsmithLab{api}"
-    target = DATA / AVD
+    target = DATA / f"ShellsmithLab{api}"
     target.mkdir()
     usable = [r for r in rows if r.get("protected")]
     if not usable:
@@ -217,22 +225,23 @@ def smoke(rows, api):
     meta = target / "device.json"
     for variant in VARIANTS:
         log = target / (variant + ".log")
-        with emulator(log) as proc:
-            api = int(shell("getprop", "ro.build.version.sdk"))
-            if AVD != f"ShellsmithLab{api}":
+        # 每组单独创建并回收 AVD，防止上轮文件锁、端口或用户数据影响下一组。
+        avd = f"ShellsmithLab{api}_{variant}"
+        with tempfile.TemporaryDirectory(dir=target) as tmp, emulator(log, Path(tmp), avd, api, variant) as proc:
+            if int(shell("getprop", "ro.build.version.sdk")) != api:
                 raise RuntimeError("系统版本与指定模拟器不一致")
             try:
                 page = shell("getconf", "PAGE_SIZE")
             except RuntimeError:
                 page = "unknown"
-            spec = dict(suite="offline-v2",avd=AVD, api=api, abi=shell("getprop", "ro.product.cpu.abi"),
+            spec = dict(suite="offline-v2", api=api, abi=shell("getprop", "ro.product.cpu.abi"),
                         fingerprint=shell("getprop", "ro.build.fingerprint"),
                         page=page)
             if meta.exists() and json.loads(meta.read_text()) != spec:
                 raise RuntimeError("模拟器配置在测试期间发生改变")
             save(meta, spec)
             for r in usable:
-                if proc.poll() is not None or adb("emu", "avd", "name").splitlines()[0] != AVD:
+                if proc.poll() is not None or adb("emu", "avd", "name").splitlines()[0] != avd:
                     raise RuntimeError("模拟器身份已改变")
                 pkg = r["app"]["package"]
                 if not PACKAGE.fullmatch(pkg):
@@ -248,5 +257,7 @@ def smoke(rows, api):
                     if proc.poll() is not None:
                         raise RuntimeError(f"模拟器已退出，保留 {log}") from e
                     result["error"] = type(e).__name__
+                if result.get("installed"):
+                    shell("am", "force-stop", pkg)
                 yield pkg, variant, result
                 print(variant, pkg, result["step"], flush=True)

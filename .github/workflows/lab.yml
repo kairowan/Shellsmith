@@ -109,18 +109,14 @@ jobs:
           test "$(cat "$bundle.tar.gz.sha256")" = "$ARCHIVE_SHA  $bundle.tar.gz"
           tar -xzf "$bundle.tar.gz"
           echo "LAB_BUNDLE=$RUNNER_TEMP/$bundle" >> "$GITHUB_ENV"
-      - name: 创建本次运行专用的隔离模拟器
+      - name: 安装隔离模拟器镜像
         run: |
           set -euo pipefail
           api=${SHARD%%-*}
           image="system-images;android-$api;google_apis;x86_64"
           sudo setfacl -m "u:$USER:rw" /dev/kvm
           sdkmanager "build-tools;35.0.0" "platform-tools" emulator "$image" > /dev/null
-          export LAB_DATA="$(mktemp -d)"
-          export ANDROID_AVD_HOME="$LAB_DATA/avd"
-          mkdir "$ANDROID_AVD_HOME"
-          avdmanager create avd -n "ShellsmithLab$api" -k "$image" <<< no
-          echo "LAB_DATA=$LAB_DATA" >> "$GITHUB_ENV"
+          echo "LAB_DATA=$(mktemp -d)" >> "$GITHUB_ENV"
       - name: 原包、重签、加固三组对照
         timeout-minutes: 135
         env:
