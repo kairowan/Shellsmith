@@ -244,7 +244,8 @@ public class StubApp extends Application {
         // 复用入口的 ContextWrapper。自定义上下文仍接收框架原始的 base。
         boolean standard = app.getClass().getMethod("getApplicationContext")
                 .getDeclaringClass() == ContextWrapper.class;
-        attach.invoke(app, standard ? this : base);
+        // 没有自定义 Application 的包无需代理宿主接口，保留框架的原始上下文。
+        attach.invoke(app, standard && app.getClass() != Application.class ? this : base);
         realApp = app;
         // 自定义实现可能返回语言配置 Context。AndroidX 在 Provider 阶段仍需要 Application。
         applicationReady = standard;

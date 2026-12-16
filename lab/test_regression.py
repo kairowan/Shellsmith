@@ -241,3 +241,17 @@ class ReleaseRegression(unittest.TestCase):
             for shard in lab.shards(self.apps):
                 self.write(shard)
             self.assertFalse(self.report()["all_passed"])
+
+    def test_二次冷启等待主进程子进程和窗口退出(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        home = "Window{123 u0 launcher/.Home}"
+        ps = "NAME\ninit\n"
+        with patch.object(device, "shell", side_effect=["", "", ps + "test.app", ps + "test.app:worker", ps, ps]), \
+                patch.object(device, "focus", side_effect=[home, home, "Window{123 u0 test.app/.Main}", home]), \
+                patch("time.sleep"):
+            device.stop_for_cold_start("test.app")
+        for state in ("", ps + "test.app"):
+            with patch.object(device, "shell", return_value=state), patch.object(device, "focus", return_value=home), \
+                    patch("time.sleep"), self.assertRaises(device.Observation):
+                device.stop_for_cold_start("test.app")
