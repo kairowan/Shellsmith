@@ -13,7 +13,7 @@ import zipfile
 MANIFEST = Path(__file__).with_name("samples.json")
 VARIANTS = ("original", "baseline", "protected")
 MEASUREMENTS = {"protect_ms", "output_bytes"} | {
-    f"{v}_{metric}" for v in VARIANTS for metric in ("cold_ms", "pss_kb", "list_changed")
+    f"{v}_{metric}" for v in VARIANTS for metric in ("cold_ms", "pss_kb", "list_changed", "graphics_retry")
 }
 SCENARIOS = {
     "com.darkempire78.opencalculator": "2+3=5",
@@ -24,9 +24,9 @@ SCENARIOS = {
 PASS = "通过"
 MISSING = "未完成"
 BUILD = {PASS, "下载", "原包验证", "重签", "加固", "产物验证"}
-STEPS = {PASS, "校验", "安装", "查找入口", "首启", "界面检查", "运算", "引导翻页",
+STEPS = {PASS, MISSING, "校验", "安装", "查找入口", "首启", "界面检查", "运算", "引导翻页",
          "笔记搜索", "列表翻页", "回前台", "二次冷启", "场景断言"}
-REASONS = {"界面树不可读", "界面树缺少可验证内容", "未解析桌面入口", "旧版应用警告",
+REASONS = {"模拟器退出", "界面树不可读", "界面树缺少可验证内容", "未解析桌面入口", "旧版应用警告",
            "系统权限请求", "系统设置", "文件选择器", "目标窗口未获焦点", "主进程不可见",
            "启动命令未成功", "Java 崩溃", "Native 崩溃", "AndroidX 初始化类型错误",
            "旧进程或窗口未退出", "依赖注入初始化失败", "数据库表缺失", "类加载失败", "原生库加载失败",
@@ -112,7 +112,7 @@ def run_shard(info, name, apps):
         if status == PASS and pkg in SCENARIOS and case.get("business") != SCENARIOS[pkg]:
             status = "场景断言"
         records[pkg][variant] = status
-        for metric in ("cold_ms", "pss_kb", "list_changed"):
+        for metric in ("cold_ms", "pss_kb", "list_changed", "graphics_retry"):
             if metric in case:
                 records[pkg]["performance"][f"{variant}_{metric}"] = case[metric]
         if case.get("reason"):
@@ -184,7 +184,7 @@ def read_part(path, info, name, apps):
             performance = rec.get("performance", {})
             if (not isinstance(performance, dict) or set(performance) - MEASUREMENTS
                     or any(type(v) is not int or not 0 <= v <= 2**34 for v in performance.values())
-                    or any(v > 1 for k, v in performance.items() if k.endswith("_list_changed"))):
+                    or any(v > 1 for k, v in performance.items() if k.endswith(("_list_changed", "_graphics_retry")))):
                 raise ValueError()
             reasons = rec.get("reasons", {})
             if (not isinstance(reasons, dict) or set(reasons) - {"build", *VARIANTS}
@@ -216,12 +216,13 @@ def performance_summary(rows):
     summary = {}
     for api in ("35", "28"):
         eligible = [r["performance"][api] for r in rows if r.get("category", {}).get(api) == PASS]
-        stats = {}
+        paired = [p for p in eligible if not any(p.get(v + "_graphics_retry") for v in VARIANTS)]
+        stats = {"graphics_excluded": len(eligible) - len(paired)}
         for key in ("cold_ms", "pss_kb"):
             a, b = "baseline_" + key, "protected_" + key
-            pairs = [(p[a], p[b]) for p in eligible if p.get(a, 0) > 0 and p.get(b, 0) > 0]
+            pairs = [(p[a], p[b]) for p in paired if p.get(a, 0) > 0 and p.get(b, 0) > 0]
             deltas = sorted(y - x for x, y in pairs)
-            stats[key] = {"pairs": len(deltas), "missing": len(eligible) - len(deltas)}
+            stats[key] = {"pairs": len(deltas), "missing": len(paired) - len(deltas)}
             if deltas:
                 stats[key].update(median=statistics.median(deltas), p95=deltas[(95*len(deltas)-1)//100],
                                   median_percent=round(statistics.median((y-x)*100/x for x, y in pairs), 2))
@@ -261,6 +262,7 @@ def summarize(info, apps, folder, healthy=True):
     controls = [c["35"]["protected"] for c in checks.values()
                 if c["35"]["original"] == c["35"]["baseline"] == PASS
                 and c["35"]["protected"] not in (MISSING, "未执行")]
+    healthy = healthy and not totals[MISSING]
     return dict(**info, infrastructure_ok=healthy, totals=totals, results=rows,
                 categories=dict(Counter(r["category"]["35"] for r in rows)),
                 performance_summary=performance_summary(rows),
@@ -288,6 +290,8 @@ def render(report, folder):
             if m["pairs"]:
                 perf_summary.append(f"API {api} {label} · 配对 {m['pairs']}，缺测 {m['missing']}，"
                                     f"加固减重签中位数 {m['median']}，P95 {m['p95']}，相对中位数 {m['median_percent']}%")
+        if stats["graphics_excluded"]:
+            perf_summary.append(f"API {api} 图形环境重试 {stats['graphics_excluded']} 款，未计入性能对比")
         if stats["list_checked"]:
             perf_summary.append(f"API {api} 标准列表三组均观测 {stats['list_checked']}，"
                                 f"三组界面均变化 {stats['list_changed']}，仅作交互观测")

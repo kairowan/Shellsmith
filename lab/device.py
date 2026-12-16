@@ -62,7 +62,7 @@ def offline(api):
 
 
 @contextmanager
-def emulator(log, home, avd, api, variant):
+def emulator(log, home, avd, api, variant, *, fallback=False):
     reserve(2048 * MIB)
     env = dict(os.environ, ANDROID_AVD_HOME=str(home), ANDROID_SDK_ROOT=str(SDK))
     subprocess.run(["avdmanager", "create", "avd", "-n", avd, "-p", home / avd,
@@ -85,9 +85,11 @@ def emulator(log, home, avd, api, variant):
     subprocess.run([SDK / "emulator/emulator", "-accel-check"], check=True, timeout=20, env=env)
     with log.open("w") as f:
         gpu = "software" if api == 28 else "swiftshader"
+        # 仅在用例执行中模拟器进程退出后，以软件 OpenGL 重试，保持隔离与离线检查。
+        graphics = ["-feature", "-Vulkan"] if fallback else []
         proc = subprocess.Popen([SDK / "emulator/emulator", "-avd", avd, "-port", str(PORT),
                                  "-read-only", "-no-snapshot", "-no-window", "-no-boot-anim",
-                                 "-no-audio", "-camera-back", "none", "-gpu", gpu],
+                                 "-no-audio", "-camera-back", "none", "-gpu", gpu, *graphics],
                                 stdout=f, stderr=subprocess.STDOUT, env=env)
         try:
             deadline = time.monotonic() + 180
@@ -478,22 +480,40 @@ def smoke(rows, api):
     for variant in VARIANTS:
         cursor = 0
         restarts = 0
+        retry = None
+        generation = 0
         while cursor < len(usable):
             log = target / (variant + ".log")
-            avd = f"ShellsmithLab{api}_{restarts}_{variant}"
+            avd = f"ShellsmithLab{api}_{generation}_{variant}"
+            generation += 1
             try:
-                with tempfile.TemporaryDirectory(dir=target) as tmp, emulator(log, Path(tmp), avd, api, variant) as proc:
+                options = {"fallback": True} if retry == cursor else {}
+                with tempfile.TemporaryDirectory(dir=target) as tmp, emulator(log, Path(tmp), avd, api, variant, **options) as proc:
                     check_device(api, target / "device.json")
                     while cursor < len(usable):
                         if proc.poll() is not None or adb("emu", "avd", "name").partition("\n")[0] != avd:
                             raise RuntimeError("模拟器身份已改变")
                         pkg, result = test_case(usable[cursor], variant)
                         if proc.poll() is not None:
+                            print(variant, pkg, "模拟器意外退出", proc.returncode, "重试模式", retry == cursor, flush=True)
+                            if retry == cursor:
+                                # 同一用例期间两次进程退出，保留缺测，不能把整片后续样本都丢掉。
+                                yield pkg, variant, {"step": "未完成", "reason": "模拟器退出"}
+                                cursor += 1
+                                retry = None
+                            else:
+                                retry = cursor
                             raise RuntimeError("模拟器意外退出")
+                        if options:
+                            result["graphics_retry"] = 1
+                        retry = None
                         # 消费者先落盘，再清理本应用。重建后从下一条未记录的样本继续。
                         yield pkg, variant, result
                         cursor += 1
                         print(variant, pkg, result["step"], result.get("reason", ""), flush=True)
+                        if options:
+                            # 回退图形环境只用于当前应用，其余样本恢复默认配置。
+                            break
                         if result.get("installed"):
                             clean(pkg)
             except (RuntimeError, OSError, subprocess.SubprocessError) as exc:

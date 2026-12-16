@@ -202,6 +202,42 @@ class ReleaseRegression(unittest.TestCase):
             self.assertEqual([case[0] for case in cases], ["b", "a", "b", "a", "b"])
             self.assertEqual(len(set(names)), 4)
 
+    def test_用例中模拟器退出只重试当前样本并保留缺测(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        modes = []
+        names = []
+
+        def create(log, home, avd, api, variant, *, fallback=False):
+            names.append(avd)
+            modes.append(fallback)
+            proc = Mock(returncode=1)
+            proc.poll.side_effect = [None, 1] if len(names) <= 2 else [None] * 4
+            return nullcontext(proc)
+
+        rows = [dict(pkg=k, protected=True) for k in ["a", "b"]]
+        with patch.object(device, "DATA", self.root), patch.object(device, "emulator", create), \
+                patch.object(device, "check_device"), patch.object(device, "adb", side_effect=lambda *args: names[-1]), \
+                patch.object(device, "test_case", side_effect=lambda row, v: (row["pkg"], {"step": lab.PASS})):
+            result = list(device.smoke(rows, 35))
+        self.assertEqual(modes, [False, True, False, False, False])
+        self.assertEqual([c[0] for c in result], ["a", "b"] * 3)
+        self.assertEqual(result[0][2], {"step": lab.MISSING, "reason": "模拟器退出"})
+        self.assertTrue(all(c[2]["step"] == lab.PASS for c in result[1:]))
+        self.record["performance"] = {"original_graphics_retry": 1, "baseline_cold_ms": 11, "protected_cold_ms": 22}
+        self.write("35-0")
+        summary = self.report()["performance_summary"]["35"]
+        self.assertEqual(summary["graphics_excluded"], 1)
+        self.assertEqual(summary["cold_ms"]["pairs"], 0)
+        self.record.update(original=lab.MISSING, reasons={"original": "模拟器退出"})
+        self.write("35-0")
+        report = self.report()
+        self.assertFalse(report["infrastructure_ok"])
+        self.assertFalse(report["all_passed"])
+        self.assertEqual(report["results"][0]["diagnostics"]["35"]["original"], "模拟器退出")
+
     def test_离线失败不能继续(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
             import device
