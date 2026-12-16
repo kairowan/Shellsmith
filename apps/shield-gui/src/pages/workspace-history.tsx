@@ -8,6 +8,7 @@ import { api } from "@/lib/tauri";
 type Row = {
   id: string;
   project?: string;
+  profile?: string;
   channel?: string;
   kind: string;
   input: string;
@@ -59,7 +60,9 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
   }
   const fields: [string, (r: Row) => string | number | null | undefined][] = [
     [en ? "Run" : "任务", (r) => new Date(r.started).toLocaleString()],
+    [en ? "Profile" : "保护档位", (r) => r.profile],
     [en ? "Status" : "结果", (r) => r.status + " · " + r.step],
+    [en ? "Failure" : "失败原因", (r) => r.reason],
     [en ? "Elapsed" : "耗时 ms", (r) => r.elapsed],
     [en ? "Input B" : "输入 B", (r) => r.before],
     [en ? "Output B" : "产物 B", (r) => r.after],
@@ -82,6 +85,16 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
     ],
     [en ? "Methods %" : "方法覆盖率 %", (r) => r.artifact?.metrics?.method_coverage_percent?.toFixed(2)],
     [en ? "Instructions %" : "指令覆盖率 %", (r) => r.artifact?.metrics?.instruction_coverage_percent?.toFixed(2)],
+    [en ? "Required methods" : "必保方法", (r) => r.artifact?.metrics?.required_methods],
+    [
+      en ? "Required coverage %" : "必保覆盖率 %",
+      (r) =>
+        r.artifact?.metrics?.required_methods ? r.artifact.metrics.required_coverage_percent?.toFixed(2) : null,
+    ],
+    [
+      en ? "Conversion success %" : "转换成功率 %",
+      (r) => r.artifact?.metrics?.conversion_success_percent?.toFixed(2),
+    ],
     [en ? "Skipped" : "跳过方法", (r) => r.artifact?.metrics?.skipped_methods],
     ["SHA-256", (r) => r.artifact?.sha256],
     ...Array.from(new Set(selected.flatMap((r) => Object.keys(r.stages)))).map(
@@ -144,8 +157,8 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
           </table>
           <p className="mt-2 text-xs text-muted-foreground">
             {en
-              ? "Dashes indicate unavailable measurements. Exports omit paths and project labels."
-              : "横线代表没有对应测量值。导出不含本地路径和项目名称。"}
+              ? "Compare only equivalent scopes and environments. Dashes indicate unavailable measurements. Exports omit paths and project labels."
+              : "选择范围或环境不同时不可直接比较。横线代表没有对应测量值。导出不含本地路径和项目名称。"}
           </p>
         </section>
       )}

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { api, defaultRuntimeUi } from "./tauri";
+import { api, defaultRuntimeUi, type ApkCheckResult } from "./tauri";
 import { joinPath, fileStem } from "./path";
 
 export const blank = {
@@ -52,6 +52,7 @@ export type Analysis = {
   identity: string;
   blocked: boolean;
   checks: string[];
+  apk?: ApkCheckResult;
   signed: boolean | null;
 };
 export const bundle = (path: string) => /\.aab$/i.test(path);
@@ -78,15 +79,18 @@ export async function analyze(path: string, cert?: string, directory = false): P
     ];
   } else {
     const info = await api.checkApk(path, "standard", cert || null);
+    report.apk = info;
+    const signature = info.checks.find((check) => ["signature", "unsigned"].includes(check.code));
+    report.signed = signature ? signature.code === "signature" : null;
     report.identity = info.facts.application_id ?? "";
     report.blocked = info.verdict === "blocked";
     report.checks = [
       "SDK · " + (info.facts.min_sdk ?? "?") + " → " + (info.facts.target_sdk ?? "?"),
-      ...info.checks.map((v) => [v.severity, v.code, v.detail].filter(Boolean).join(" · ")),
+      "ABI · " + (info.facts.native_abis.join(", ") || "—"),
     ];
     if (info.error) report.checks.push(info.error);
   }
-  report.signed = await invoke<boolean>("verify_output", { path }).catch(() => null);
+  if (bundle(path)) report.signed = await invoke<boolean>("verify_aab_signature", { path }).catch(() => null);
   return report;
 }
 const stamp = (c: Channel) => invoke<string>("credential_stamp", { id: c.certificate, byos: c.byos });

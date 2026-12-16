@@ -1,3 +1,4 @@
+import { PreflightSummary } from "@/components/app/preflight-summary";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AppButton, SelectInput, TextInput } from "@/components/app/common";
@@ -44,6 +45,7 @@ function Inspection({ info, en }: { info: Analysis; en: boolean }) {
           </div>
         ))}
       </div>
+      {info.apk && <PreflightSummary locale={en ? "en" : "zh"} loading={false} report={info.apk} />}
       {info.checks.map((c, i) => (
         <p
           key={i}
@@ -59,7 +61,7 @@ function Inspection({ info, en }: { info: Analysis; en: boolean }) {
           {module} · {n} assets
         </p>
       ))}
-      {a.metrics && (
+      {a.metrics && Object.keys(a.metrics).length > 0 && (
         <div className="grid gap-2 text-xs sm:grid-cols-2">
           {Object.entries(a.metrics).map(([k, v]) => (
             <span key={k}>
@@ -67,6 +69,11 @@ function Inspection({ info, en }: { info: Analysis; en: boolean }) {
             </span>
           ))}
         </div>
+      )}
+      {a.sha256 && a.metrics?.method_coverage_percent == null && (
+        <p className="text-xs text-muted-foreground">
+          {en ? "No method coverage measurement" : "没有可用的方法覆盖率读数"}
+        </p>
       )}
       {a.sha256 && <p className="break-all font-mono text-xs text-muted-foreground">SHA-256 · {a.sha256}</p>}
       {a.libraries.length > 0 && (
@@ -111,6 +118,7 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
   const [pausing, setPausing] = useState(false);
   const [certs, setCerts] = useState<Choice[]>([]);
   const [profiles, setProfiles] = useState<Choice[]>([]);
+  const [step, setStep] = useState("");
   const [revision, refresh] = useState(0);
   const [info, show] = useState<Analysis | null>(null);
   const [source, setSource] = useState("");
@@ -141,6 +149,7 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
       .catch((e) => notifyError(String(e)));
     const events = [
       onTauriEvent<TaskSnapshot>("task-state", (s) => {
+        if (current.current.jobs.some((j) => j.id === s.task_id)) setStep(s.current_step);
         if (s.status !== "running") refresh((x) => x + 1);
       }),
       onTauriEvent("history-write-error", () => notifyError("任务记录写入失败")),
@@ -209,6 +218,7 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
         await writes.current;
         const job = current.current.jobs.find((j) => j.status === "queued");
         if (!job || paused.current) break;
+        setStep("");
         cancel.current = "";
         await mark(job.id, "running");
         let state: Job["status"];
@@ -476,6 +486,11 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
                 <p className="break-all text-xs text-muted-foreground" title={j.output}>
                   {basename(j.output)}
                 </p>
+                {j.status === "running" && (
+                  <p role="status" className="text-xs text-primary">
+                    {step || t("复核输入与证书", "Checking input and certificate")}
+                  </p>
+                )}
                 {details[j.id] && <p className="break-all text-xs text-destructive">{details[j.id]}</p>}
                 {["queued", "running"].includes(j.status) ? (
                   <button onClick={() => void stop(j).catch((e) => notifyError(String(e)))}>

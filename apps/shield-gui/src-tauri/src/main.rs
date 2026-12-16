@@ -607,7 +607,7 @@ fn main() {
             workspace::load_workspace,
             workspace::save_workspace,
             workspace::inspect_artifact,
-            workspace::verify_output,
+            workspace::verify_aab_signature,
             workspace::credential_stamp,
             workspace::history_page,
             workspace::export_comparison,

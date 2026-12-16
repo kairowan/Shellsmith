@@ -122,7 +122,7 @@ fn metrics(path: &Path, sha: &str) -> Result<Value> {
         return Ok(Value::Null);
     }
     ensure!(
-        report.is_file() && report.metadata()?.len() <= 64 << 20,
+        report.symlink_metadata()?.is_file() && report.metadata()?.len() <= 64 << 20,
         "报告过大或不可读"
     );
     let data: Value = serde_json::from_reader(std::io::BufReader::new(fs::File::open(report)?))?;
@@ -135,6 +135,7 @@ fn metrics(path: &Path, sha: &str) -> Result<Value> {
         "selected_methods",
         "verified_methods",
         "required_methods",
+        "conversion_success_percent",
         "method_coverage_percent",
         "instruction_coverage_percent",
         "required_coverage_percent",
@@ -145,12 +146,20 @@ fn metrics(path: &Path, sha: &str) -> Result<Value> {
             result[key] = data["metrics"][key].clone();
         }
     }
+    if result["required_methods"].as_u64() == Some(0) {
+        result
+            .as_object_mut()
+            .unwrap()
+            .remove("required_coverage_percent");
+    }
     if let Some(rows) = data["methods"].as_array() {
         let skipped = rows
             .iter()
             .filter(|m| m["transform_status"] == "skipped")
             .count();
-        result["skipped_methods"] = skipped.into();
+        if !rows.is_empty() || result["selected_methods"].is_number() {
+            result["skipped_methods"] = skipped.into();
+        }
     }
     Ok(result)
 }
@@ -190,7 +199,12 @@ pub fn inspect(path: &Path) -> Result<Value> {
             } else {
                 item.file_name().to_string_lossy().into_owned()
             };
-            libs.push(library(name, &fs::read(item.path())?, None)?);
+            let mut bytes = vec![];
+            fs::File::open(item.path())?
+                .take(MAX_SO + 1)
+                .read_to_end(&mut bytes)?;
+            ensure!(bytes.len() as u64 <= MAX_SO, "动态库超出读取限制");
+            libs.push(library(name, &bytes, None)?);
         }
         ensure!(!libs.is_empty(), "未找到可读的 SO 文件");
     } else {
@@ -288,5 +302,14 @@ mod tests {
         .unwrap();
         assert!(metrics(&p, "other").is_err());
         assert_eq!(metrics(&p, "abc").unwrap(), json!({"verified_methods":2}));
+        let fixture = json!({"output_sha256":"abc","metrics":{"selected_methods":35,"verified_methods":28,"method_coverage_percent":80,"protected_instruction_bytes":5642,"selected_instruction_bytes":6158,"instruction_coverage_percent":91.62,"conversion_success_percent":100,"required_methods":0,"required_coverage_percent":100},
+            "methods":vec![json!({"transform_status":"skipped"});7]});
+        fs::write(report_path(&p), fixture.to_string()).unwrap();
+        let result = metrics(&p, "abc").unwrap();
+        assert_eq!(result["skipped_methods"], 7);
+        assert_eq!(result["method_coverage_percent"], 80);
+        assert_eq!(result["instruction_coverage_percent"], 91.62);
+        assert_eq!(result["conversion_success_percent"], 100);
+        assert!(result.get("required_coverage_percent").is_none());
     }
 }

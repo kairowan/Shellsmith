@@ -1,6 +1,5 @@
 //! 使用独立的项目记录保存可复用配置，不保存口令、授权材料或任务日志。
 use crate::{
-    app_paths::find_apksigner_path,
     cert_store::CertificateStoreState,
     task_manager::{TaskKind, TaskSnapshot, TaskStatus},
 };
@@ -48,8 +47,11 @@ pub(crate) struct Workspace {
 
 #[tauri::command]
 pub(crate) fn load_workspace(store: State<'_, CertificateStoreState>) -> Result<Workspace, String> {
-    let data: Option<String> = store
-        .open()?
+    read_workspace(&store.open()?)
+}
+
+fn read_workspace(conn: &rusqlite::Connection) -> Result<Workspace, String> {
+    let data: Option<String> = conn
         .query_row(
             "SELECT value FROM app_state WHERE key='workflow_v1'",
             [],
@@ -57,10 +59,29 @@ pub(crate) fn load_workspace(store: State<'_, CertificateStoreState>) -> Result<
         )
         .optional()
         .map_err(|e| e.to_string())?;
-    match data {
-        Some(s) => serde_json::from_str(&s).map_err(|_| "项目记录损坏，已停止写入".to_owned()),
-        None => Ok(Workspace::default()),
+    let Some(data) = data else {
+        return Ok(Workspace::default());
+    };
+    let mut workspace: Workspace =
+        serde_json::from_str(&data).map_err(|_| "项目记录损坏，已停止写入")?;
+    // 终态历史可能已提交，而前端还没来得及更新队列。
+    for job in workspace.jobs.iter_mut().filter(|j| j.status == "running") {
+        let summary: Option<String> = conn
+            .query_row(
+                "SELECT summary FROM workflow_history WHERE id=?1",
+                [&job.id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(row) = summary {
+            let row: Value = serde_json::from_str(&row).map_err(|_| "任务历史损坏")?;
+            if let Some(status @ ("succeeded" | "cancelled" | "failed")) = row["status"].as_str() {
+                job.status = status.to_string();
+            }
+        }
     }
+    Ok(workspace)
 }
 
 #[tauri::command]
@@ -165,6 +186,7 @@ pub(crate) fn record(
     let summary = json!({"id":task.task_id,"kind":task.kind,"status":task.status,"step":task.current_step,
         "input":task.input_path,"output":task.output_path,"started":task.started_at_ms,
         "elapsed":task.finished_at_ms.unwrap_or(previous).saturating_sub(task.started_at_ms),
+        "profile":config.as_ref().map(|c|&c.profile),
         "project":config.as_ref().map(|c|&c.project),"channel":config.as_ref().map(|c|&c.channel),
         "artifact":artifact,"failure":task.pvm2_failure,"reason":failure_code,"signed": task.status==TaskStatus::Succeeded && (task.signing_started || task.kind==TaskKind::Sign || config.is_some()),
         "stages":stages,"before":file_size(&task.input_path),
@@ -198,27 +220,21 @@ pub(crate) fn history_page(
 }
 
 #[tauri::command]
-pub(crate) async fn verify_output(app: tauri::AppHandle, path: String) -> Result<bool, String> {
-    let signer = find_apksigner_path(&app);
+pub(crate) async fn verify_aab_signature(path: String) -> Result<bool, String> {
     tokio::task::spawn_blocking(move || {
         let p = Path::new(&path);
-        if p.extension().is_some_and(|s| s.eq_ignore_ascii_case("apk")) {
-            return shield_core::check_apk(p, signer.as_deref())
-                .map(|c| c.is_signed)
-                .map_err(|e| e.to_string());
-        }
         if !p.extension().is_some_and(|s| s.eq_ignore_ascii_case("aab")) {
             return Err("不支持的签名格式".to_owned());
         }
         let output = shield_core::utils::no_window_command("jarsigner")
-            .args(["-J-Duser.language=en", "-verify"])
+            .args(["-J-Duser.language=en", "-verify", "-verbose:summary"])
             .arg(p)
             .output()
             .map_err(|e| e.to_string())?;
+        let result = String::from_utf8_lossy(&output.stdout);
         Ok(output.status.success()
-            && String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .any(|l| l.trim() == "jar verified."))
+            && !result.contains("unsigned entries")
+            && result.lines().any(|l| l.trim() == "jar verified."))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -231,7 +247,7 @@ fn comparison(rows: &[Value], html: bool) -> Result<String, String> {
             let mut item = json!({});
             for key in [
                 "kind", "status", "started", "step", "elapsed", "stages", "before", "after",
-                "artifact", "failure", "reason", "signed",
+                "artifact", "failure", "reason", "signed", "profile",
             ] {
                 item[key] = v[key].clone();
             }
@@ -248,14 +264,19 @@ fn comparison(rows: &[Value], html: bool) -> Result<String, String> {
             .replace('>', "&gt;")
     };
     let mut output = String::from(
-        r#"<!doctype html><html lang="zh"><meta charset="utf-8"><title>Shellsmith · 结果对比</title><style>body{font:16px system-ui;margin:5%;color:#183449}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:12px;text-align:left;overflow-wrap:anywhere}pre{white-space:pre-wrap}</style><h1>Shellsmith · 结果对比</h1><table><tr><th>指标</th><th>基线</th><th>对照</th></tr>"#,
+        r#"<!doctype html><html lang="zh"><meta charset="utf-8"><title>Shellsmith · 结果对比</title><style>body{font:16px system-ui;margin:5%;color:#183449}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #ccc;padding:12px;text-align:left;overflow-wrap:anywhere}pre{white-space:pre-wrap}</style><h1>Shellsmith · 结果对比</h1><p>范围或测量环境不同的任务不可直接比较。缺失值显示横线。</p><table><tr><th>指标</th><th>基线</th><th>对照</th></tr>"#,
     );
     for (name, key) in [
         ("状态", "/status"),
+        ("失败原因", "/reason"),
         ("耗时 ms", "/elapsed"),
         ("输入 B", "/before"),
         ("输出 B", "/after"),
         ("方法覆盖率 %", "/artifact/metrics/method_coverage_percent"),
+        (
+            "指令覆盖率 %",
+            "/artifact/metrics/instruction_coverage_percent",
+        ),
         ("动态库", "/artifact/libraries"),
         ("资源", "/artifact/resources"),
         ("签名流程完成", "/signed"),
@@ -336,6 +357,25 @@ pub(crate) async fn export_comparison(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 重启后已写入历史的任务不会重新执行() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE app_state(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE workflow_history(id TEXT PRIMARY KEY,summary TEXT);").unwrap();
+        let config = json!({"project":"demo","channel":"test","input":"a.apk","directory":"out","certificate":"id","profile":"compat","prefixes":"","runtime_cert":"","local_bundle":false,"delivery":false,"byos":"","identity":"dev.demo"});
+        let data = json!({"projects":[config],"jobs":[{"id":"a","config":config,"output":"out/a.apk","digest":"d","credential":"r","status":"running","parent":null}]});
+        conn.execute(
+            "INSERT INTO app_state VALUES ('workflow_v1',?1)",
+            [data.to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO workflow_history VALUES ('a',?1)",
+            [json!({"status":"succeeded"}).to_string()],
+        )
+        .unwrap();
+        assert_eq!(read_workspace(&conn).unwrap().jobs[0].status, "succeeded");
+    }
+
     #[test]
     fn 对比不泄漏路径且转义网页() {
         let rows = [
