@@ -329,6 +329,17 @@ def stop_for_cold_start(pkg):
     raise Observation("旧进程或窗口未退出")
 
 
+def memory_pss_kb(memory):
+    # Android 9 的摘要用 TOTAL，旧表格则用 TOTAL 行第一列。不能把 RSS 或 Swap 当作 PSS。
+    for pattern in (r"^\s*TOTAL PSS:[ \t]*(\d{1,9})\b",
+                    r"^\s*TOTAL:[ \t]*(\d{1,9})\b",
+                    r"^\s*TOTAL[ \t]+(\d{1,9})[ \t]+\d+[ \t]+\d+\b"):
+        match = re.search(pattern, memory, re.M)
+        if match:
+            return int(match[1])
+    return None
+
+
 def test_one(path, expected, pkg, activity, result):
     if not PACKAGE.fullmatch(pkg) or (activity and not re.fullmatch(r"[a-zA-Z0-9_.$]+", activity)):
         raise ValueError("非法应用入口")
@@ -370,9 +381,9 @@ def test_one(path, expected, pkg, activity, result):
                 result["cold_ms"] = int(elapsed[1])
             try:
                 memory = adb("shell", "dumpsys", "meminfo", pkg, timeout=8)
-                pss = re.search(r"TOTAL PSS:\s*(\d{1,9})\b", memory)
-                if pss:
-                    result["pss_kb"] = int(pss[1])
+                pss = memory_pss_kb(memory)
+                if pss is not None:
+                    result["pss_kb"] = pss
             except (RuntimeError, OSError, subprocess.SubprocessError):
                 pass
         if step == "首启":

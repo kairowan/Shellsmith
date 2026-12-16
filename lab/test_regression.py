@@ -83,6 +83,16 @@ class ReleaseRegression(unittest.TestCase):
                 self.assertFalse(report["all_passed"])
                 self.assertEqual(report["totals"]["失败"], 1)
 
+    def test_新旧系统内存格式不混用其他指标(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+
+        self.assertEqual(device.memory_pss_kb("  TOTAL PSS: 16534  TOTAL RSS: 80000"), 16534)
+        self.assertEqual(device.memory_pss_kb("  TOTAL: 21890    TOTAL SWAP PSS: 266"), 21890)
+        self.assertEqual(device.memory_pss_kb(" Pss  Private  Private\n  TOTAL  12456  8976   20"), 12456)
+        self.assertIsNone(device.memory_pss_kb(" TOTAL RSS: 50000  TOTAL SWAP PSS: 20"))
+        self.assertIsNone(device.memory_pss_kb("TOTAL: invalid\n TOTAL 1234567890 34 29"))
+
     def test_三组模拟器独立创建与回收(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
             import device
