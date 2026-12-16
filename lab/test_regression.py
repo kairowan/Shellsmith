@@ -29,6 +29,24 @@ class ReleaseRegression(unittest.TestCase):
     def report(self, healthy=True):
         return lab.summarize(self.info, self.apps, self.root, healthy)
 
+    def test_分支源码必须绑定完整提交(self):
+        commit = "a" * 40
+        self.assertTrue(lab.valid_tag("source-" + commit, commit))
+        self.assertFalse(lab.valid_tag("source-" + commit, "b" * 40))
+        self.assertFalse(lab.valid_tag("source-", ""))
+        self.assertTrue(lab.valid_tag("v1.12.2", commit))
+
+    def test_分类与成对统计(self):
+        self.record["performance"] = dict(baseline_cold_ms=200, protected_cold_ms=250)
+        self.write("35-0")
+        report = self.report()
+        perf = report["performance_summary"]["35"]
+        self.assertEqual(perf["cold_ms"]["median_percent"], 25)
+        self.assertEqual(perf["pss_kb"], {"pairs": 0, "missing": 1})
+        self.write("35-0", records={self.pkg: dict(self.record, protected="安装")})
+        self.assertEqual(self.report()["categories"], {"加固后独有失败": 1})
+        self.assertEqual(self.report()["performance_summary"]["35"]["cold_ms"]["pairs"], 0)
+
     def test_性能数据只允许白名单数字且缺失不改变结果(self):
         self.record["performance"] = {"protect_ms": 300, "protected_cold_ms": 200}
         self.write("35-0")

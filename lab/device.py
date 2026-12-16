@@ -171,6 +171,25 @@ def calculate(nodes, pkg=CALC):
     return "2+3=5"
 
 
+def check_list(pkg, nodes, result):
+    # 仅在离线模拟器中对标准列表发翻页键，不点击未知按钮，不保留界面文本。
+    if not any(n.get("scrollable") == "true" and n.get("enabled") == "true"
+               and n.get("class", "").endswith(("ListView", "RecyclerView", "ScrollView"))
+               for n in nodes):
+        return
+    def layout(items):
+        return [(n.get("class"), n.get("bounds"), n.get("text")) for n in items]
+    result["step"] = "列表翻页"
+    foreground(pkg)
+    shell("input", "keyevent", "KEYCODE_PAGE_DOWN")
+    time.sleep(0.4)
+    foreground(pkg)
+    after = tree(pkg)
+    if not after:
+        raise Observation("界面树缺少可验证内容")
+    result["list_changed"] = int(layout(nodes) != layout(after))
+
+
 def explore(pkg, nodes, result):
     # 只有已审查的离线流程可以点击。其他应用只盘点可见控件。
     result["controls"] = sum(n.get("clickable") == "true" for n in nodes)
@@ -197,6 +216,8 @@ def explore(pkg, nodes, result):
             raise ValueError("搜索词未进入搜索框")
         result["business"] = "搜索框输入已确认"
         result["exploration"] = ["打开搜索","输入测试词"]
+    elif os.getenv("TAG", "").startswith("source-"):
+        check_list(pkg, nodes, result)
 
 
 class Observation(ValueError):

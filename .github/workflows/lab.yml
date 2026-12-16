@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 填写已发布的版本标签，或填 source 定向验证所选分支源码
+        description: 发布标签，或 source 定向验证、source-full 千款验证（分支源码不发布）
         required: true
         type: string
       publish:
@@ -31,12 +31,12 @@ jobs:
       commit: ${{ steps.plan.outputs.commit }}
       count: ${{ steps.plan.outputs.count }}
       shards: ${{ steps.plan.outputs.shards }}
-      digest: ${{ steps.asset.outputs.digest }}
+      digest: ${{ steps.asset.outputs.digest || steps.source_bundle.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: lab
+          sparse-checkout: ${{ inputs.tag != 'source-full' && 'lab' || '' }}
       - run: python3 -m unittest discover -s lab -v
       - name: 锁定发布版本与样本
         id: plan
@@ -51,7 +51,10 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$REQUESTED" == true ]]; then
             test "$GITHUB_REF" = refs/heads/main
           fi
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$TAG" == source-full ]]; then
+            test "$REQUESTED" != true
+            TAG="source-$GITHUB_SHA"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             COUNT=1
             TAG=$(gh release view -R "$GITHUB_REPOSITORY" --json tagName -q .tagName)
           elif [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
@@ -60,7 +63,11 @@ jobs:
             TAG="v$version"
           fi
           shards=$(python3 lab/regression.py plan)
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)
+          if [[ "$TAG" == "source-$GITHUB_SHA" ]]; then
+            commit=$GITHUB_SHA
+          else
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" -q .sha)
+          fi
           [[ -z "$SOURCE" || "$commit" == "$SOURCE" ]]
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
@@ -68,6 +75,7 @@ jobs:
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
       - name: 检查已公开的 Linux CLI 包
         id: asset
+        if: inputs.tag != 'source-full'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -79,6 +87,27 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "digest=${digest#sha256:}" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/setup-java@v5
+        if: inputs.tag == 'source-full'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        if: inputs.tag == 'source-full'
+        with:
+          packages: platform-tools
+      - name: 构建分支源码供所有分片复用
+        id: source_bundle
+        if: inputs.tag == 'source-full'
+        run: bash lab/source-bundle.sh
+      - uses: actions/upload-artifact@v7
+        if: inputs.tag == 'source-full'
+        with:
+          name: source-${{ github.sha }}
+          path: ${{ runner.temp }}/source.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
   test:
     name: ${{ needs.plan.outputs.tag }} · API-分片 ${{ matrix.shard }}
     needs: plan
@@ -86,7 +115,7 @@ jobs:
     timeout-minutes: 150
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: ${{ inputs.tag == 'source-full' && 16 || 8 }}
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     env:
@@ -107,7 +136,22 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
+      - uses: actions/download-artifact@v8
+        if: inputs.tag == 'source-full'
+        with:
+          name: source-${{ github.sha }}
+          path: ${{ runner.temp }}
+      - name: 校验并解压源码构建包
+        if: inputs.tag == 'source-full'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          test "$COMMIT" = "$GITHUB_SHA"
+          echo "$ARCHIVE_SHA  source.tar.gz" | sha256sum --check -
+          tar -xzf source.tar.gz
+          echo "LAB_BUNDLE=$RUNNER_TEMP/source" >> "$GITHUB_ENV"
       - name: 校验并解压发布包
+        if: inputs.tag != 'source-full'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -172,22 +216,7 @@ jobs:
           packages: platform-tools
       - *emulator
       - name: 构建当前提交的运行时与 CLI
-        run: |
-          set -euo pipefail
-          sdkmanager "platforms;android-35" "ndk;${ANDROID_NDK_VERSION}" "ndk;${ANDROID_NDK_API19_VERSION}"
-          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION"
-          rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
-          cargo install cargo-ndk --locked
-          rustup toolchain install 1.77.2 --profile minimal --target armv7-linux-androideabi
-          make build-stub
-          cargo build --locked --release -p shield-cli
-          bundle="$RUNNER_TEMP/source"
-          mkdir -p "$bundle/bin" "$bundle/lib"
-          ln -s "$PWD/target/release/shield" "$bundle/bin/shield"
-          ln -s "$PWD/shield-stub/build/outputs/resources" "$bundle/resources"
-          ln -s "$PWD/tools/apktool_3.0.3.jar" "$bundle/lib/apktool.jar"
-          ln -s "$PWD/tools/apksigner.jar" "$bundle/lib/apksigner.jar"
-          echo "LAB_BUNDLE=$bundle" >> "$GITHUB_ENV"
+        run: bash lab/source-bundle.sh
       - name: 验证清单重打包和启动兼容性
         run: python3 lab/regression.py source
 
@@ -229,7 +258,7 @@ jobs:
   publish:
     needs: [plan, report]
     if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && inputs.tag != 'source-full' &&
       (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.publish)) &&
       needs.report.result == 'success' }}
     permissions:
