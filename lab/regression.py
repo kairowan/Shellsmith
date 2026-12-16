@@ -113,19 +113,38 @@ COMPAT = (
 )
 
 
+# 仅用于源码回归。原包在离线 API 35 上已复现，正式版报告仍按失败记。
+CONTROL_FAILURES = {
+    "com.martinmimigames.simplefileexplorer": ("首启", "Java 崩溃"),
+    "com.martinmimigames.tinymusicplayer": ("首启", "系统设置"),
+}
+
+
+def source_verdict(pkg, row):
+    if row.get("build") != PASS:
+        return "失败"
+    if all(row.get(key) == PASS for key in VARIANTS):
+        return PASS
+    expected = CONTROL_FAILURES.get(pkg)
+    if expected and all((row.get(key), row.get("reasons", {}).get(key)) == expected for key in VARIANTS):
+        return "与原包一致（运行失败）"
+    return "失败"
+
+
 def source_compat():
     apps = {app["package"]: app for app in samples(1000)}
     records = run_shard(None, "35-source", [apps[pkg] for pkg in COMPAT])
     ok = True
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         print("## 源码定向回归 · API 35 ·", os.environ["GITHUB_SHA"], file=out)
-        print("|包名|构建|原包|仅重签|加固包|诊断|\n|---|---|---|---|---|---|", file=out)
+        print("|包名|构建|原包|仅重签|加固包|诊断|定向结论|\n|---|---|---|---|---|---|---|", file=out)
         for pkg in COMPAT:
             row = records.get(pkg, {})
             steps = [row.get(key, MISSING) for key in ("build", *VARIANTS)]
-            ok &= all(step == PASS for step in steps)
+            verdict = source_verdict(pkg, row)
+            ok &= verdict != "失败"
             reasons = "、".join(r for r in row.get("reasons", {}).values() if r in REASONS)
-            print("", pkg, *steps, reasons, "", sep="|", file=out)
+            print("", pkg, *steps, reasons, verdict, "", sep="|", file=out)
     if not ok:
         raise SystemExit("定向样本存在失败或缺项")
 

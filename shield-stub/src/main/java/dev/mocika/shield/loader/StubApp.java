@@ -21,7 +21,8 @@ public class StubApp extends Application {
     private static final String ORIGINAL_COMPONENT_FACTORY =
             "dev.mocika.shield.ORIGINAL_COMPONENT_FACTORY";
 
-    private volatile Application realApp;
+    private Application realApp;
+    private volatile boolean applicationReady;
     private MemoryRuntimeProfiler startupProfiler;
     private boolean componentFactoryActive;
     private final List<ActivityLifecycleCallbacks> pendingActivityCallbacks = new ArrayList<>();
@@ -129,7 +130,7 @@ public class StubApp extends Application {
             // ContentProvider/宿主 Application.onCreate 之前写入新缓存并注册路由。
             ARouterCompat.prepareARouterRouteMap(this);
             if (startupProfiler != null) startupProfiler.stage("routes", 0, 0);
-            realApp = makeRealApp(loader, base);
+            attachRealApp(loader, base);
             TheRouterCompat.prepare(this);
             if (startupProfiler != null) startupProfiler.stage("application_attach", 0, 0);
         } catch (Exception e) {
@@ -143,6 +144,7 @@ public class StubApp extends Application {
         if (realApp == null) return;
         transferCallbacksTo(realApp);
         replaceAppReferences(realApp);
+        applicationReady = true;
         ARouterCompat.prepareARouterRouteMap(this);
         MocikaUi.install(realApp);
         if (startupProfiler != null) startupProfiler.stage("before_application_create", 0, 0);
@@ -203,8 +205,7 @@ public class StubApp extends Application {
     @Override
     public Context getApplicationContext() {
         // 框架会在 onCreate 之前安装 Provider。Hilt 需要宿主自身的组件接口。
-        Application app = realApp;
-        return app == null ? this : app;
+        return applicationReady ? realApp : this;
     }
 
     private static Method findMethod(Class<?> clazz, String name, Class<?>... params)
@@ -230,7 +231,7 @@ public class StubApp extends Application {
         throw new NoSuchFieldException(name);
     }
 
-    private Application makeRealApp(ClassLoader cl, Context base) throws Exception {
+    private void attachRealApp(ClassLoader cl, Context base) throws Exception {
         String name = getRealAppName();
         Application app;
         if (componentFactoryActive) {
@@ -240,15 +241,13 @@ public class StubApp extends Application {
         }
         Method attach = Application.class.getDeclaredMethod("attach", Context.class);
         attach.setAccessible(true);
-        // 初始化期间系统仍指向入口 Application。让 AndroidX 多次取上下文时始终得到同一宿主。
-        Context hostContext = new ContextWrapper(base) {
-            @Override
-            public Context getApplicationContext() {
-                return app;
-            }
-        };
-        attach.invoke(app, hostContext);
-        return app;
+        // 复用入口的 ContextWrapper。自定义上下文仍接收框架原始的 base。
+        boolean standard = app.getClass().getMethod("getApplicationContext")
+                .getDeclaringClass() == ContextWrapper.class;
+        attach.invoke(app, standard ? this : base);
+        realApp = app;
+        // 自定义实现可能返回语言配置 Context。AndroidX 在 Provider 阶段仍需要 Application。
+        applicationReady = standard;
     }
 
     private String getRealAppName() {

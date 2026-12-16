@@ -227,3 +227,17 @@ class ReleaseRegression(unittest.TestCase):
             with patch.object(device, "adb", return_value=log):
                 self.assertEqual(device.crash_reason("test.app"), reason)
                 self.assertIn(reason, lab.REASONS)
+
+    def test_已知对照失败必须同阶段同原因且构建成功(self):
+        for pkg, (stage, reason) in lab.CONTROL_FAILURES.items():
+            row = dict.fromkeys(lab.VARIANTS, stage)
+            row.update(build=lab.PASS, reasons=dict.fromkeys(lab.VARIANTS, reason))
+            self.assertEqual(lab.source_verdict(pkg, row), "与原包一致（运行失败）")
+            self.assertEqual(lab.source_verdict(self.pkg, row), "失败")
+            for changed in [dict(build="加固"), dict(protected="二次冷启"),
+                            dict(reasons={}), dict(reasons=dict(row["reasons"], baseline="类加载失败"))]:
+                self.assertEqual(lab.source_verdict(pkg, {**row, **changed}), "失败")
+            self.record = row
+            for shard in lab.shards(self.apps):
+                self.write(shard)
+            self.assertFalse(self.report()["all_passed"])

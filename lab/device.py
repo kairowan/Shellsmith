@@ -274,6 +274,23 @@ def crash_reason(pkg):
     for trace in reversed(log.split("FATAL EXCEPTION:")[1:]):
         if not re.search(r"Process: " + re.escape(pkg) + r"(?::[\w.]+)?, PID: \d+", trace):
             continue
+        if os.getenv("SHARD") == "35-source":
+            # 仅输出固定归因标签，不传出异常正文、路径、类名或堆栈。
+            markers = {
+                "Unable to instantiate application": "创建应用", "Unable to get provider": "创建提供器",
+                "Unable to start activity": "启动活动", "Unable to create application": "初始化应用",
+                "Unable to resume activity": "返回活动", "Thread-": "子线程", "SQLite": "数据库",
+                "Resources$NotFoundException": "资源缺失", "FileNotFoundException": "文件缺失",
+                "IllegalStateException": "状态异常", "SecurityException": "权限异常",
+                "ClassCastException": "类型转换", "ConcurrentModificationException": "并发修改",
+                "IllegalArgumentException": "参数异常", "IndexOutOfBoundsException": "索引越界",
+                "NullPointerException": "空引用", "NoSuchMethod": "方法缺失", "IOException": "读写异常",
+                "VerifyError": "字节码校验", "ZipException": "归档异常", "StackOverflowError": "栈溢出",
+                "OutOfMemoryError": "内存不足", "CalledFromWrongThreadException": "界面线程错误",
+                "ExceptionInInitializerError": "静态初始化", "ArithmeticException": "算术异常",
+                "java.lang.RuntimeException: init": "运行时初始化", "FileLock": "文件锁",
+            }
+            print("崩溃特征", pkg, [value for key, value in markers.items() if key in trace], flush=True)
         if "androidx.startup.InitializationProvider" in trace and "ClassCastException" in trace:
             return "AndroidX 初始化类型错误"
         if "GeneratedComponent" in trace or "dagger.hilt." in trace:
