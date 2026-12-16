@@ -61,6 +61,18 @@ def offline(api):
     raise RuntimeError(f"无法确认模拟器离线（{reason}）")
 
 
+def graphics_backend(api, fallback=False):
+    if api == 28:
+        return "software"
+    requested = os.getenv("LAB_RENDERER") if os.getenv("SHARD") == "35-source" else None
+    gpu = requested or "swiftshader"
+    if gpu not in ("swiftshader", "lavapipe", "swangle"):
+        raise ValueError("不支持的模拟器图形后端")
+    if fallback:
+        return "swangle" if gpu == "lavapipe" else "lavapipe"
+    return gpu
+
+
 @contextmanager
 def emulator(log, home, avd, api, variant, *, fallback=False):
     reserve(2048 * MIB)
@@ -84,12 +96,12 @@ def emulator(log, home, avd, api, variant, *, fallback=False):
     print(avd, "检查硬件加速", flush=True)
     subprocess.run([SDK / "emulator/emulator", "-accel-check"], check=True, timeout=20, env=env)
     with log.open("w") as f:
-        gpu = "software" if api == 28 else "swiftshader"
-        # 仅在用例执行中模拟器进程退出后，以软件 OpenGL 重试，保持隔离与离线检查。
-        graphics = ["-feature", "-Vulkan"] if fallback else []
+        # 同一后端禁用 Vulkan 仍可能退出，重试时换用另一套软件渲染后端。
+        gpu = graphics_backend(api, fallback)
+        print(avd, "软件渲染", gpu, flush=True)
         proc = subprocess.Popen([SDK / "emulator/emulator", "-avd", avd, "-port", str(PORT),
                                  "-read-only", "-no-snapshot", "-no-window", "-no-boot-anim",
-                                 "-no-audio", "-camera-back", "none", "-gpu", gpu, *graphics],
+                                 "-no-audio", "-camera-back", "none", "-gpu", gpu],
                                 stdout=f, stderr=subprocess.STDOUT, env=env)
         try:
             deadline = time.monotonic() + 180

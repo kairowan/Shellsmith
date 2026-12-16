@@ -202,6 +202,19 @@ class ReleaseRegression(unittest.TestCase):
             self.assertEqual([case[0] for case in cases], ["b", "a", "b", "a", "b"])
             self.assertEqual(len(set(names)), 4)
 
+    def test_仅定向回归可指定图形后端且重试切换实现(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root), SHARD="35-source", LAB_RENDERER="lavapipe"):
+            import device
+            self.assertEqual(device.graphics_backend(35), "lavapipe")
+            self.assertEqual(device.graphics_backend(35, True), "swangle")
+            self.assertEqual(device.graphics_backend(28), "software")
+            os.environ["LAB_RENDERER"] = "invalid"
+            with self.assertRaises(ValueError):
+                device.graphics_backend(35)
+            os.environ["SHARD"] = "35-0"
+            self.assertEqual(device.graphics_backend(35), "swiftshader")
+            self.assertEqual(device.graphics_backend(35, True), "lavapipe")
+
     def test_用例中模拟器退出只重试当前样本并保留缺测(self):
         from contextlib import nullcontext
         from unittest.mock import Mock
@@ -283,7 +296,7 @@ class ReleaseRegression(unittest.TestCase):
                 lab.source_compat()
         rows = {pkg: dict.fromkeys(("build", *lab.VARIANTS), lab.PASS) for pkg in lab.COMPAT}
         summary = self.root / "summary.md"
-        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="a" * 40), \
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="a" * 40, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)), \
                 patch.object(lab, "run_shard", return_value=rows):
             lab.source_compat()
             del rows[lab.COMPAT[-1]]["protected"]

@@ -128,7 +128,7 @@ COMPAT = (
     "com.dede.android_eggs", "org.bandev.buddhaquotes", "subins2000.manglish",
     "simbio.se.nheengare", "opencontacts.open.com.opencontacts", "nz.eloque.foss_wallet",
     "me.ash.reader", "ch.digitale_gesellschaft.winterkongress.schedule",
-    "io.github.evokelektrique.tunnelforge", "com.github.ashutoshgngwr.tenbitclockwidget",
+    "io.github.evokelektrique.tunnelforge", "com.github.ashutoshgngwr.tenbitclockwidget", "com.noirgym.app",
 )
 
 
@@ -155,7 +155,9 @@ def source_compat():
     records = run_shard(None, "35-source", [apps[pkg] for pkg in COMPAT])
     ok = True
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        from device import graphics_backend
         print("## 源码定向回归 · API 35 ·", os.environ["GITHUB_SHA"], file=out)
+        print("首选软件渲染后端", graphics_backend(35), "，切换后端的样本不用于性能对比。", file=out)
         print("|包名|构建|原包|仅重签|加固包|诊断|定向结论|加固 ms|二次冷启 ms（原包 / 重签 / 加固）|PSS KB（同序）|\n|---|---|---|---|---|---|---|---|---|---|", file=out)
         for pkg in COMPAT:
             row = records.get(pkg, {})
@@ -164,6 +166,8 @@ def source_compat():
             ok &= verdict != "失败"
             reasons = "、".join(r for r in row.get("reasons", {}).values() if r in REASONS)
             perf = row.get("performance", {})
+            if any(perf.get(v + "_graphics_retry") for v in VARIANTS):
+                reasons = "、".join(filter(None, (reasons, "图形环境重试")))
             timings = [" / ".join(str(perf.get(f"{v}_{key}", "—")) for v in VARIANTS)
                        for key in ("cold_ms", "pss_kb")]
             print("", pkg, *steps, reasons, verdict, perf.get("protect_ms", "—"), *timings, "", sep="|", file=out)
@@ -305,6 +309,8 @@ def render(report, folder):
             labels = {"build": "构建", "original": "原包", "baseline": "仅重签", "protected": "加固包"}
             detail = "，".join(labels[k] + " " + v for k, v in reasons.items())
             perf = row.get("performance", {}).get(api, {})
+            if any(perf.get(v + "_graphics_retry") for v in VARIANTS):
+                reasons = "、".join(filter(None, (reasons, "图形环境重试")))
             timings = [" / ".join(str(perf.get(f"{v}_{key}", "—")) for v in VARIANTS)
                        for key in ("cold_ms", "pss_kb")]
             fields = [row["status"], row["category"][api], row["package"], row["versionCode"], api, rec["build"],

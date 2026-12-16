@@ -39,6 +39,7 @@ gh workflow run lab.yml --ref feat/1.13-workflows -f tag=source-full -f publish=
 gh workflow run lab.yml --ref feat/1.13-workflows -f tag=source-stress -f publish=false
 ```
 
+- `source` 在 API 35 定向验证 16 款固定样本。若模拟器进程异常退出，可在工作流中指定 lavapipe 或 swangle 复查。三组首选后端一致，单项重试切换图形环境会记录在报告中。
 - `source-full` 对固定千款清单做原包、仅重签和加固后三组离线对照。先核对分片是否完整，再看对照组均成功时加固包的独有失败。查看 Actions 汇总和报告附件。列表滚动仅适用于可识别的列表，缺少观察结果不算通过该场景。
 - `source-stress` 用自有测试包在托管运行器上做 20、50、100、200 渠道和大包验证。命令行压力结果不代表桌面交互或真实商店分发已验收。
 

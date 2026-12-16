@@ -8,6 +8,14 @@ on:
         description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试（分支源码不发布）
         required: true
         type: string
+      renderer:
+        description: 仅 source 定向验证使用的模拟器图形后端，三组使用相同首选项
+        type: choice
+        default: swiftshader
+        options:
+          - swiftshader
+          - lavapipe
+          - swangle
       publish:
         description: 仅从 main 复测时向原版本追加报告并刷新官网
         required: false
@@ -231,6 +239,8 @@ jobs:
           python3 lab/batch_stress.py
       - name: 验证清单重打包和启动兼容性
         if: inputs.tag == 'source'
+        env:
+          LAB_RENDERER: ${{ inputs.renderer }}
         run: python3 lab/regression.py source
 
   report:
