@@ -92,6 +92,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: android-actions/setup-android@v4
         if: inputs.tag == 'source-full'
         with:
@@ -149,6 +150,7 @@ jobs:
           test "$COMMIT" = "$GITHUB_SHA"
           echo "$ARCHIVE_SHA  source.tar.gz" | sha256sum --check -
           tar -xzf source.tar.gz
+          test -s source/lib/xop-pvm2-packer.jar
           echo "LAB_BUNDLE=$RUNNER_TEMP/source" >> "$GITHUB_ENV"
       - name: 校验并解压发布包
         if: inputs.tag != 'source-full'
@@ -212,6 +214,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools

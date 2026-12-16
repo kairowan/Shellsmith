@@ -31,7 +31,7 @@ REASONS = {"模拟器退出", "界面树不可读", "界面树缺少可验证内
            "启动命令未成功", "Java 崩溃", "Native 崩溃", "AndroidX 初始化类型错误",
            "旧进程或窗口未退出", "依赖注入初始化失败", "数据库表缺失", "类加载失败", "原生库加载失败",
            "检查异常", "命令超时", "命令失败", "不支持的架构", "无 DEX", "清单命名空间",
-           "清单整数格式", "清单自定义属性", "清单重打包", "构建命令失败"}
+           "清单整数格式", "清单自定义属性", "清单重打包", "构建工具缺失", "数据库模型索引", "构建命令失败"}
 SHA = re.compile("[0-9a-f]{64}")
 TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?")
 
@@ -127,6 +127,8 @@ COMPAT = (
     "com.martinmimigames.littlemusicplayer", "nodomain.playmaker", "nodomain.hoopdraw",
     "com.dede.android_eggs", "org.bandev.buddhaquotes", "subins2000.manglish",
     "simbio.se.nheengare", "opencontacts.open.com.opencontacts", "nz.eloque.foss_wallet",
+    "me.ash.reader", "ch.digitale_gesellschaft.winterkongress.schedule",
+    "io.github.evokelektrique.tunnelforge", "com.github.ashutoshgngwr.tenbitclockwidget",
 )
 
 

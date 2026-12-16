@@ -32,7 +32,8 @@ def build_reason(output):
                            ("unbound prefix", "清单命名空间"),
                            ("incompatible with attribute version", "清单整数格式"),
                            ("attribute once", "清单自定义属性"),
-                           ("failed processing manifest", "清单重打包")):
+                           ("failed processing manifest", "清单重打包"),
+                           ("缺少界面保护工具", "构建工具缺失"), ("Sugar ORM 模型索引", "数据库模型索引")):
         if marker in output:
             return reason
     return "构建命令失败"

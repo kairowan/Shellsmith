@@ -24,6 +24,9 @@ cp target/release/shield "$bundle/bin/shield"
 cp -L shield-stub/build/outputs/resources/resources.zip "$bundle/resources/resources.zip"
 cp tools/apktool_3.0.3.jar "$bundle/lib/apktool.jar"
 cp tools/apksigner.jar "$bundle/lib/apksigner.jar"
+# Sugar ORM 的模型索引在兼容模式也依赖此工具，分片机器上没有源码目录可回退。
+cp tools/xop-pvm2-packer.jar "$bundle/lib/xop-pvm2-packer.jar"
+test -s "$bundle/lib/xop-pvm2-packer.jar"
 echo "LAB_BUNDLE=$bundle" >> "$GITHUB_ENV"
 tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/source.tar.gz" source
 echo "digest=$(sha256sum "$RUNNER_TEMP/source.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

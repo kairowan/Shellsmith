@@ -291,6 +291,14 @@ class ReleaseRegression(unittest.TestCase):
                 lab.source_compat()
             self.assertIn(lab.MISSING, summary.read_text())
 
+    def test_构建工具与模型索引诊断不输出路径(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import build
+        for message, label in [("缺少界面保护工具，请安装完整发布包", "构建工具缺失"),
+                               ("生成 Sugar ORM 模型索引失败：/private/path", "数据库模型索引")]:
+            self.assertEqual(build.build_reason(message), label)
+            self.assertIn(label, lab.REASONS)
+
     def test_崩溃分类只返回公开的诊断(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
             import device
