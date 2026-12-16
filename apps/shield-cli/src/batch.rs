@@ -89,12 +89,14 @@ impl Run<'_> {
         c
     }
 
-    fn execute(&self, p: &Package) -> Result<()> {
+    fn execute(&self, p: &Package, stage: &mut &'static str) -> Result<()> {
         let a = self.args;
         let out = self.directory.join(&p.filename);
+        batch::check_space(self.directory, p.bytes)?;
         batch::verify_input(&p.input, &p.digest).context("输入复核失败")?;
         batch::verify_destination(&self.scan.roots, &out).context("输出检查失败")?;
         if p.filename.ends_with(".aab") {
+            *stage = "AAB 加固与签名";
             let mut c = self.command("protect-aab", &p.input, &out);
             c.arg("--bundletool")
                 .arg(a.bundletool.as_ref().context("缺少 --bundletool")?)
@@ -117,6 +119,7 @@ impl Run<'_> {
             }
             run_stage(&mut c, "AAB 加固或签名失败")?;
         } else {
+            *stage = "签名证书检查";
             let tmp = tempfile::tempdir()?;
             let unsigned = if a.auto_sign {
                 let actual =
@@ -130,16 +133,20 @@ impl Run<'_> {
             } else {
                 out.clone()
             };
+            *stage = "APK 加固";
             run_stage(
                 &mut self.command("protect", &p.input, &unsigned),
                 "APK 加固失败",
             )?;
             if a.auto_sign {
                 batch::verify_destination(&self.scan.roots, &out)?;
+                *stage = "APK 签名";
                 run_stage(&mut self.command("sign", &unsigned, &out), "APK 签名失败")?;
             }
         }
+        *stage = "产物检查";
         ensure!(out.is_file(), "未找到产物");
+        *stage = "完成";
         Ok(())
     }
 }
@@ -197,17 +204,29 @@ pub(crate) fn run(args: BatchArgs, config: Option<&Path>) -> Result<()> {
         cert,
     };
     println!("批次目录 {}", directory.display());
+    let largest = scan.files.iter().map(|p| p.bytes).max().unwrap_or_default();
     let next = AtomicUsize::new(0);
     // 每个工作线程同一时间最多管理一个子进程，隔离单包命令的日志和全局状态。
     let mut results = std::thread::scope(|scope| -> Result<Vec<_>> {
         let workers = (0..limit)
-            .map(|_| {
-                scope.spawn(|| {
+            .map(|lane| {
+                let next = &next;
+                let run = &run;
+                let scan = &scan;
+                let args = &args;
+                scope.spawn(move || {
                     let mut rows = Vec::new();
-                    loop {
+                    while next.load(Ordering::Relaxed) < scan.files.len() {
+                        // 资源减少时让多余工作槽等待，不中断已经在写入的产物。
+                        if lane > 0 && lane >= batch::worker_limit(largest) {
+                            std::thread::sleep(std::time::Duration::from_millis(750));
+                            continue;
+                        }
                         let i = next.fetch_add(1, Ordering::Relaxed);
                         let Some(p) = scan.files.get(i) else { break };
-                        let status = match run.execute(p) {
+                        let started = std::time::Instant::now();
+                        let mut stage = "输入与输出复核";
+                        let status: String = match run.execute(p, &mut stage) {
                             Ok(()) => "succeeded".into(),
                             Err(e) => {
                                 eprintln!("{} · {e:#}", p.channel);
@@ -227,7 +246,20 @@ pub(crate) fn run(args: BatchArgs, config: Option<&Path>) -> Result<()> {
                                     .to_string_lossy()
                                     .into_owned(),
                                 output: p.filename.clone(),
+                                input_bytes: Some(p.bytes),
+                                output_bytes: if status == "succeeded" {
+                                    std::fs::metadata(run.directory.join(&p.filename))
+                                        .ok()
+                                        .map(|m| m.len())
+                                } else {
+                                    None
+                                },
+                                elapsed_ms: Some(started.elapsed().as_millis() as u64),
+                                signed: (status == "succeeded")
+                                    .then_some(args.auto_sign || p.filename.ends_with(".aab")),
+                                stage: Some(stage.into()),
                                 status,
+                                ..Default::default()
                             },
                         ));
                     }

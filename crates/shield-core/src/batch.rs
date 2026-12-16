@@ -291,6 +291,25 @@ fn ensure_separate(roots: &[PathBuf], out: &Path) -> Result<()> {
     Ok(())
 }
 
+fn sufficient_space(available: u64, bytes: u64) -> bool {
+    available > bytes.saturating_mul(2).saturating_add(256 * MIB)
+}
+pub fn check_space(base: &Path, bytes: u64) -> Result<()> {
+    let disks = Disks::new_with_refreshed_list();
+    if let Some(disk) = disks
+        .list()
+        .iter()
+        .filter(|d| base.starts_with(d.mount_point()))
+        .max_by_key(|d| d.mount_point().components().count())
+    {
+        ensure!(
+            sufficient_space(disk.available_space(), bytes),
+            "输出磁盘可用空间不足，请更换目录"
+        );
+    }
+    Ok(())
+}
+
 pub fn allocate(roots: &[PathBuf], directory: &Path, bytes: u64) -> Result<PathBuf> {
     ensure!(
         !roots.is_empty() && roots.len() <= MAX_FILES,
@@ -309,18 +328,7 @@ pub fn allocate(roots: &[PathBuf], directory: &Path, bytes: u64) -> Result<PathB
         .context("找不到输出目录的父目录")?;
     let base = canonical(ancestor)?;
     ensure_separate(roots, &base)?;
-    let disks = Disks::new_with_refreshed_list();
-    if let Some(disk) = disks
-        .list()
-        .iter()
-        .filter(|d| base.starts_with(d.mount_point()))
-        .max_by_key(|d| d.mount_point().components().count())
-    {
-        ensure!(
-            disk.available_space() > bytes.saturating_mul(2).saturating_add(256 * MIB),
-            "输出磁盘可用空间不足，请更换目录"
-        );
-    }
+    check_space(&base, bytes)?;
     fs::create_dir_all(&absolute)?;
     let dir = canonical(&absolute)?;
     ensure_separate(roots, &dir)?;
@@ -358,7 +366,7 @@ pub fn verify_input(path: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, serde::Deserialize)]
+#[derive(Default, Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportRow {
     pub project: String,
@@ -366,6 +374,18 @@ pub struct ReportRow {
     pub input: String,
     pub output: String,
     pub status: String,
+    #[serde(default, skip_serializing)]
+    pub job_id: String,
+    #[serde(default)]
+    pub elapsed_ms: Option<u64>,
+    #[serde(default)]
+    pub input_bytes: Option<u64>,
+    #[serde(default)]
+    pub output_bytes: Option<u64>,
+    #[serde(default)]
+    pub signed: Option<bool>,
+    #[serde(default)]
+    pub stage: Option<String>,
 }
 
 pub fn report(
@@ -392,15 +412,33 @@ pub fn report(
         write("report.json", &serde_json::to_vec_pretty(rows)?)?;
     }
     if html {
-        let mut body = String::from("<!doctype html><html lang=zh-CN><meta charset=utf-8><title>Shellsmith 渠道报告</title><style>body{font:15px system-ui;margin:5%}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:12px;border-bottom:1px solid #ccd5de;overflow-wrap:anywhere}th{background:#edf4ff}</style><h1>Shellsmith 渠道报告</h1><table><tr><th>项目<th>渠道<th>原包<th>目标文件<th>结果");
+        let mut body = String::from("<!doctype html><html lang=zh-CN><meta charset=utf-8><title>Shellsmith 渠道报告</title><style>body{font:15px system-ui;margin:5%}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:12px;border-bottom:1px solid #ccd5de;overflow-wrap:anywhere}th{background:#edf4ff}</style><h1>Shellsmith 渠道报告</h1><table><tr><th>项目<th>渠道<th>原包<th>目标文件<th>结果<th>阶段<th>耗时 ms<th>输入 B<th>输出 B<th>变化 B<th>签名完成");
+        let number = |n: Option<u64>| n.map(|v| v.to_string()).unwrap_or_else(|| "—".into());
         for row in rows {
+            let diff = match (row.input_bytes, row.output_bytes) {
+                (Some(before), Some(after)) => {
+                    format!("{:+}", i128::from(after) - i128::from(before))
+                }
+                _ => "—".to_owned(),
+            };
+            let signed = match row.signed {
+                Some(true) => "是",
+                Some(false) => "否",
+                None => "—",
+            };
             body.push_str("<tr>");
             for v in [
-                &row.project,
+                row.project.as_str(),
                 &row.channel,
                 &row.input,
                 &row.output,
                 &row.status,
+                row.stage.as_deref().unwrap_or("—"),
+                &number(row.elapsed_ms),
+                &number(row.input_bytes),
+                &number(row.output_bytes),
+                &diff,
+                signed,
             ] {
                 body.push_str("<td>");
                 body.push_str(
@@ -421,6 +459,10 @@ mod tests {
     use super::*;
     #[test]
     fn 资源不足自动降级且不超出硬上限() {
+        assert!(!sufficient_space(500 * MIB, 200 * MIB));
+        assert!(sufficient_space(1024 * MIB, 200 * MIB));
+        assert!(!sufficient_space(u64::MAX, u64::MAX));
+        assert_eq!(resource_limit(16, 8192 * MIB, 512 * MIB), 1);
         assert_eq!(resource_limit(16, 1024 * MIB, 1), 1);
         assert_eq!(resource_limit(8, 32 * 1024 * MIB, 1), 4);
         assert_eq!(resource_limit(8, 6 * 1024 * MIB, 400 * MIB), 1);
@@ -480,6 +522,7 @@ mod tests {
             input: "app.apk".into(),
             output: "a.apk".into(),
             status: "failed".into(),
+            ..Default::default()
         }];
         report(&scan.roots, &dir, &rows, true, true)?;
         assert!(fs::read_to_string(dir.join("report.html"))?.contains("&lt;script&gt;"));

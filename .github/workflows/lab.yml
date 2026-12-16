@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 发布标签，或 source 定向验证、source-full 千款验证（分支源码不发布）
+        description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试（分支源码不发布）
         required: true
         type: string
       publish:
@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   plan:
-    if: github.event_name != 'workflow_dispatch' || inputs.tag != 'source'
+    if: github.event_name != 'workflow_dispatch' || (inputs.tag != 'source' && inputs.tag != 'source-stress')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
@@ -165,6 +165,7 @@ jobs:
           echo "LAB_BUNDLE=$RUNNER_TEMP/$bundle" >> "$GITHUB_ENV"
       - &emulator
         name: 安装隔离模拟器镜像
+        if: inputs.tag != 'source-stress'
         run: |
           set -euo pipefail
           api=${SHARD%%-*}
@@ -192,10 +193,10 @@ jobs:
           retention-days: 3
 
   source:
-    name: 源码定向回归 · API 35
-    if: github.event_name == 'workflow_dispatch' && inputs.tag == 'source'
+    name: ${{ inputs.tag == 'source-stress' && '自有渠道应用压力验证' || '源码定向回归 · API 35' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.tag == 'source' || inputs.tag == 'source-stress')
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: ${{ inputs.tag == 'source-stress' && 180 || 70 }}
     env:
       SHARD: 35-source
       ANDROID_NDK_VERSION: 29.0.14206865
@@ -217,7 +218,16 @@ jobs:
       - *emulator
       - name: 构建当前提交的运行时与 CLI
         run: bash lab/source-bundle.sh
+      - name: 构建自有样本并执行渠道压力测试
+        if: inputs.tag == 'source-stress'
+        run: |
+          set -euo pipefail
+          export LAB_DATA=$(mktemp -d)
+          sdkmanager "cmake;3.22.1"
+          bash shield-stub/gradlew -p tests/fixtures/android-smoke-app :app:assembleRelease --no-daemon
+          python3 lab/batch_stress.py
       - name: 验证清单重打包和启动兼容性
+        if: inputs.tag == 'source'
         run: python3 lab/regression.py source
 
   report:
