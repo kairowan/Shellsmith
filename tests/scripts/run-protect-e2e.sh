@@ -186,6 +186,9 @@ verify_launch() {
     local logs
     logs="$("${ADB_COMMAND[@]}" logcat -d -s MocikaSmoke:I AndroidRuntime:E '*:S')"
     if grep -q 'MOCIKA_SMOKE_APPLICATION_OK' <<< "$logs" \
+      && grep -q 'MOCIKA_SMOKE_PROVIDER_OK' <<< "$logs" \
+      && grep -q 'MOCIKA_SMOKE_RECEIVER_OK' <<< "$logs" \
+      && grep -q 'MOCIKA_SMOKE_REMOTE_SERVICE_OK' <<< "$logs" \
       && grep -q 'MOCIKA_SMOKE_ACTIVITY_OK' <<< "$logs" \
       && grep -q 'MOCIKA_SMOKE_NATIVE_OK' <<< "$logs" \
       && grep -q 'MOCIKA_SMOKE_OPEN_FD_OK' <<< "$logs" \

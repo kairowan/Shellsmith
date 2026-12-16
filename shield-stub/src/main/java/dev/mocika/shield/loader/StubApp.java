@@ -205,7 +205,13 @@ public class StubApp extends Application {
     @Override
     public Context getApplicationContext() {
         // 框架会在 onCreate 之前安装 Provider。Hilt 需要宿主自身的组件接口。
-        return applicationReady ? realApp : this;
+        if (!applicationReady) return this;
+        // Provider 在主线程安装，框架刚登记入口时同步宿主引用，保证嵌套取值一致。
+        if (super.getApplicationContext() == this
+                && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            replaceAppReferences(realApp);
+        }
+        return realApp;
     }
 
     private static Method findMethod(Class<?> clazz, String name, Class<?>... params)
@@ -241,14 +247,12 @@ public class StubApp extends Application {
         }
         Method attach = Application.class.getDeclaredMethod("attach", Context.class);
         attach.setAccessible(true);
-        // 复用入口的 ContextWrapper。自定义上下文仍接收框架原始的 base。
-        boolean standard = app.getClass().getMethod("getApplicationContext")
-                .getDeclaringClass() == ContextWrapper.class;
-        // 没有自定义 Application 的包无需代理宿主接口，保留框架的原始上下文。
-        attach.invoke(app, standard && app.getClass() != Application.class ? this : base);
+        // 广播分发需要原始框架上下文。不能把入口 Application 作为宿主的 base。
+        attach.invoke(app, base);
         realApp = app;
         // 自定义实现可能返回语言配置 Context。AndroidX 在 Provider 阶段仍需要 Application。
-        applicationReady = standard;
+        applicationReady = app.getClass().getMethod("getApplicationContext")
+                .getDeclaringClass() == ContextWrapper.class;
     }
 
     private String getRealAppName() {

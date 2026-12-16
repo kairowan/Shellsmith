@@ -1,4 +1,5 @@
 pub mod apk_inspect;
+pub mod artifact_inspect;
 pub mod bundle_inspect;
 mod dex_packer;
 #[cfg(test)]

@@ -34,6 +34,7 @@ base64 = "0.23"
 ring = "0.17"
 url = "2"
 rusqlite = { version = "0.41", features = ["bundled"] }
+goblin = { version = "0.10", default-features = false, features = ["std", "elf32", "elf64", "endian_fd"] }
 
 [dev-dependencies]
 zeroize = "1"

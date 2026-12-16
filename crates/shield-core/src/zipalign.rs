@@ -115,9 +115,16 @@ pub(crate) fn align_apk_with_native_packaging(
     path: &Path,
     native_packaging: NativeLibraryPackaging,
 ) -> Result<()> {
-    let parent = path
-        .parent()
-        .with_context(|| format!("无法确定 APK 父目录: {}", path.display()))?;
+    align_into(path, path, native_packaging)
+}
+
+// 签名在独立目录直接生成已对齐的副本，避免先完整复制再重写。
+pub(crate) fn align_into(
+    path: &Path,
+    destination: &Path,
+    native_packaging: NativeLibraryPackaging,
+) -> Result<()> {
+    let parent = destination.parent().context("无法确定对齐输出目录")?;
     let mut temp = NamedTempFile::new_in(parent)
         .with_context(|| format!("创建临时对齐文件失败: {}", parent.display()))?;
 
@@ -125,20 +132,7 @@ pub(crate) fn align_apk_with_native_packaging(
     temp.as_file_mut()
         .flush()
         .context("刷新对齐后的 APK 失败")?;
-    if path.exists() {
-        fs::remove_file(path).with_context(|| format!("删除旧 APK 失败: {}", path.display()))?;
-    }
-
-    temp.persist(path).map_err(|e| {
-        anyhow::anyhow!(
-            "替换对齐后的 APK 失败: {} -> {}: {}",
-            e.file.path().display(),
-            path.display(),
-            e.error
-        )
-    })?;
-
-    let issues = verify_apk_alignment(path).context("校验 APK 对齐结果失败")?;
+    let issues = verify_apk_alignment(temp.path()).context("校验 APK 对齐结果失败")?;
     if !issues.is_empty() {
         anyhow::bail!(
             "APK 对齐结果校验失败，仍存在未对齐条目：{}",
@@ -147,7 +141,7 @@ pub(crate) fn align_apk_with_native_packaging(
     }
 
     if native_packaging == NativeLibraryPackaging::Store {
-        let compressed = find_compressed_native_libraries(path)?;
+        let compressed = find_compressed_native_libraries(temp.path())?;
         if !compressed.is_empty() {
             anyhow::bail!(
                 "Native 库打包与 extractNativeLibs=false 不一致，仍存在压缩条目：{}",
@@ -160,6 +154,9 @@ pub(crate) fn align_apk_with_native_packaging(
         }
     }
 
+    temp.persist(destination)
+        .map_err(|e| e.error)
+        .context("提交已验证的对齐文件失败")?;
     Ok(())
 }
 
@@ -257,6 +254,22 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
     use tempfile::tempdir;
+
+    #[test]
+    fn 独立对齐保留输入且失败不破坏已有输出() {
+        let dir = tempdir().unwrap();
+        let input = dir.path().join("a.apk");
+        let output = dir.path().join("b.apk");
+        make_sample_apk(&input);
+        let bytes = fs::read(&input).unwrap();
+        align_into(&input, &output, NativeLibraryPackaging::Preserve).unwrap();
+        assert_eq!(fs::read(&input).unwrap(), bytes);
+        assert!(verify_apk_alignment(&output).unwrap().is_empty());
+        let good = fs::read(&output).unwrap();
+        fs::write(&input, b"invalid").unwrap();
+        assert!(align_into(&input, &output, NativeLibraryPackaging::Preserve).is_err());
+        assert_eq!(fs::read(output).unwrap(), good);
+    }
 
     fn make_sample_apk(path: &Path) {
         let file = fs::File::create(path).unwrap();

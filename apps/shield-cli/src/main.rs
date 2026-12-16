@@ -31,6 +31,9 @@ fn execute(cli: Cli) -> Result<()> {
     let config = CliConfig::load(cli.config.as_deref())?;
 
     match cli.command {
+        Commands::InspectArtifact { path } => {
+            println!("{}", shield_core::artifact_inspect::inspect(&path)?)
+        }
         Commands::Protect(args) => run_protect(config.merge_protect(args)?)?,
         Commands::ProtectAab(args) => run_protect_aab(args)?,
         Commands::ProtectXop(args) => run_protect_xop(args)?,

@@ -83,6 +83,10 @@ pub(crate) enum Commands {
     /// 使用 Xop Packer 的单壳运行时保护 APK；不会再叠加 Shellsmith 壳。
     ProtectXop(ProtectXopArgs),
     Sign(SignArgs),
+    /// 只读检查 APK、AAB、SO 或 jniLibs 目录，输出 JSON。
+    InspectArtifact {
+        path: PathBuf,
+    },
     CheckApk {
         path: PathBuf,
         /// 可选 apksigner JAR；用于验证签名和读取证书。
@@ -148,7 +152,8 @@ impl Commands {
             Self::ProtectXop(args) => args.json,
             Self::ProtectIos(args) => args.json,
             Self::Sign(args) => args.json,
-            Self::CheckApk { .. }
+            Self::InspectArtifact { .. }
+            | Self::CheckApk { .. }
             | Self::CheckAab { .. }
             | Self::CheckIos { .. }
             | Self::CheckKeystore { .. }
