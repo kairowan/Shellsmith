@@ -363,6 +363,18 @@ def test_one(path, expected, pkg, activity, result):
         time.sleep(2)
         foreground(pkg, handle_dialogs=True)
         result[step] = launch
+        if step == "二次冷启":
+            # 性能观测缺失不改变业务用例的结果，只记录数字。
+            elapsed = re.search(r"^TotalTime:\s*(\d{1,7})$", launch, re.M)
+            if elapsed:
+                result["cold_ms"] = int(elapsed[1])
+            try:
+                memory = adb("shell", "dumpsys", "meminfo", pkg, timeout=8)
+                pss = re.search(r"TOTAL PSS:\s*(\d{1,9})\b", memory)
+                if pss:
+                    result["pss_kb"] = int(pss[1])
+            except (RuntimeError, OSError, subprocess.SubprocessError):
+                pass
         if step == "首启":
             result["step"] = "界面检查"
             for _ in range(2):

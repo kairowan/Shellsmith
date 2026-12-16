@@ -7,6 +7,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import time
 import zipfile
 
 from catalog import DATA, ROOT, MIB, digest, fetch, reserve
@@ -113,9 +114,11 @@ def build(row, dest, result):
                 "XDG_CACHE_HOME": str(home / "cache")}
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         unsigned = Path(tmp) / "unsigned.apk"
+        started = time.monotonic()
         run(CLI, "protect", "--input", baseline, "--output", unsigned, "--resources", RES,
             "--apktool", BUNDLE / "lib/apktool.jar", "--apksigner", SIGNER,
             "--profile", "compat", "--json", timeout=600, env=isolated)
+        result["protect_ms"] = round(1000 * (time.monotonic() - started))
         result["stage"] = "产物验证"
         if sign(unsigned, final) != test_cert:
             raise ValueError("对照签名不一致")

@@ -101,7 +101,11 @@ impl IosProjectInspection {
         self.targets
             .iter()
             .find(|target| target.is_application() && Some(target.name.as_str()) == scheme)
-            .or_else(|| self.targets.iter().find(|target| target.is_application()))
+            .or_else(|| {
+                let mut candidates = self.targets.iter().filter(|t| t.is_application());
+                let first = candidates.next()?;
+                candidates.next().is_none().then_some(first)
+            })
     }
 }
 
@@ -879,6 +883,17 @@ mod tests {
             xcode: XcodeEnvironment::default(),
             checks: vec![],
         };
+        let mut ambiguous = report.clone();
+        let mut second = report.targets[0].clone();
+        second.name = "Other".into();
+        ambiguous.targets.push(second);
+        ambiguous.requested_scheme = None;
+        assert!(ambiguous.primary_application_target().is_none());
+        ambiguous.requested_scheme = Some("Other".into());
+        assert_eq!(
+            ambiguous.primary_application_target().unwrap().name,
+            "Other"
+        );
         let checks = known_issue_checks(&report, IosProtectionProfile::Balanced, true);
         assert!(checks
             .iter()

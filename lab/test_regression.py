@@ -29,6 +29,17 @@ class ReleaseRegression(unittest.TestCase):
     def report(self, healthy=True):
         return lab.summarize(self.info, self.apps, self.root, healthy)
 
+    def test_性能数据只允许白名单数字且缺失不改变结果(self):
+        self.record["performance"] = {"protect_ms": 300, "protected_cold_ms": 200}
+        self.write("35-0")
+        report = self.report()
+        self.assertTrue(report["all_passed"])
+        self.assertEqual(report["results"][0]["performance"]["35"]["protected_cold_ms"], 200)
+        for bad in [{"log": 1}, {"protect_ms": True}, {"original_pss_kb": "secret"}, {"protect_ms": -1}]:
+            self.record["performance"] = bad
+            self.write("35-0")
+            self.assertFalse(self.report()["all_passed"])
+
     def test_分片覆盖完整且唯一(self):
         apps = lab.samples(1000)
         groups = lab.shards(apps)

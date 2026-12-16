@@ -22,6 +22,7 @@ mod task_completion;
 mod task_manager;
 mod telemetry;
 mod updates;
+mod workspace;
 
 use apk_check::{do_check_apk, do_compare_cert_fingerprints, ApkCheckResult, CertCompareResult};
 use app_config::{
@@ -603,6 +604,13 @@ fn main() {
             compare_cert_fingerprints,
             check_aab,
             protect_aab,
+            workspace::load_workspace,
+            workspace::save_workspace,
+            workspace::inspect_artifact,
+            workspace::verify_output,
+            workspace::credential_stamp,
+            workspace::history_page,
+            workspace::export_comparison,
             protect_apk,
             byos::list_byos_profiles,
             byos::select_byos_profile,

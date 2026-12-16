@@ -2,7 +2,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::{atomic::AtomicBool, Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{Emitter, Window};
+use tauri::{Emitter, Manager, Window};
 
 const MAX_LOGS: usize = 200;
 
@@ -173,6 +173,7 @@ impl TaskManager {
         status: TaskStatus,
         error: Option<String>,
         pvm2_failure: Option<shield_core::protection_report::Pvm2FailureSummary>,
+        failure_code: Option<shield_core::diagnostic::FailureCode>,
     ) -> Result<bool, String> {
         let mut tasks = self.0.lock().map_err(|_| "任务状态锁已损坏".to_string())?;
         let task = tasks
@@ -201,6 +202,11 @@ impl TaskManager {
         });
         let snapshot = task.clone();
         drop(tasks);
+        if let Some(store) = window.try_state::<crate::cert_store::CertificateStoreState>() {
+            if crate::workspace::record(&store, &snapshot, failure_code).is_err() {
+                let _ = window.emit("history-write-error", ());
+            }
+        }
         // 状态已终结；界面事件失败不应跳过业务计数或再次执行任务。
         let _ = emit_snapshot(window, &snapshot);
         Ok(true)
