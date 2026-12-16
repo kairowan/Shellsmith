@@ -3,6 +3,7 @@ package dev.mocika.shield.loader;
 import android.app.Application;
 import android.content.ComponentCallbacks;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
@@ -20,8 +21,7 @@ public class StubApp extends Application {
     private static final String ORIGINAL_COMPONENT_FACTORY =
             "dev.mocika.shield.ORIGINAL_COMPONENT_FACTORY";
 
-    private Application realApp;
-    private volatile boolean applicationReady;
+    private volatile Application realApp;
     private MemoryRuntimeProfiler startupProfiler;
     private boolean componentFactoryActive;
     private final List<ActivityLifecycleCallbacks> pendingActivityCallbacks = new ArrayList<>();
@@ -143,7 +143,6 @@ public class StubApp extends Application {
         if (realApp == null) return;
         transferCallbacksTo(realApp);
         replaceAppReferences(realApp);
-        applicationReady = true;
         ARouterCompat.prepareARouterRouteMap(this);
         MocikaUi.install(realApp);
         if (startupProfiler != null) startupProfiler.stage("before_application_create", 0, 0);
@@ -203,8 +202,9 @@ public class StubApp extends Application {
 
     @Override
     public Context getApplicationContext() {
-        // Provider 先于 onCreate 安装。框架完成应用引用切换前，保持 Application 上下文稳定。
-        return applicationReady ? realApp : this;
+        // 框架会在 onCreate 之前安装 Provider。Hilt 需要宿主自身的组件接口。
+        Application app = realApp;
+        return app == null ? this : app;
     }
 
     private static Method findMethod(Class<?> clazz, String name, Class<?>... params)
@@ -240,7 +240,14 @@ public class StubApp extends Application {
         }
         Method attach = Application.class.getDeclaredMethod("attach", Context.class);
         attach.setAccessible(true);
-        attach.invoke(app, base);
+        // 初始化期间系统仍指向入口 Application。让 AndroidX 多次取上下文时始终得到同一宿主。
+        Context hostContext = new ContextWrapper(base) {
+            @Override
+            public Context getApplicationContext() {
+                return app;
+            }
+        };
+        attach.invoke(app, hostContext);
         return app;
     }
 

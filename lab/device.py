@@ -276,6 +276,14 @@ def crash_reason(pkg):
             continue
         if "androidx.startup.InitializationProvider" in trace and "ClassCastException" in trace:
             return "AndroidX 初始化类型错误"
+        if "GeneratedComponent" in trace or "dagger.hilt." in trace:
+            return "依赖注入初始化失败"
+        if "SQLiteException" in trace and "no such table" in trace:
+            return "数据库表缺失"
+        if "UnsatisfiedLinkError" in trace:
+            return "原生库加载失败"
+        if "ClassNotFoundException" in trace or "NoClassDefFoundError" in trace:
+            return "类加载失败"
         return "Java 崩溃"
     if f">>> {pkg} <<<" in log:
         return "Native 崩溃"

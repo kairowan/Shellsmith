@@ -24,6 +24,7 @@ STEPS = {PASS, "校验", "安装", "查找入口", "首启", "界面检查", "�
 REASONS = {"界面树不可读", "界面树缺少可验证内容", "未解析桌面入口", "旧版应用警告",
            "系统权限请求", "系统设置", "文件选择器", "目标窗口未获焦点", "主进程不可见",
            "启动命令未成功", "Java 崩溃", "Native 崩溃", "AndroidX 初始化类型错误",
+           "依赖注入初始化失败", "数据库表缺失", "类加载失败", "原生库加载失败",
            "检查异常", "命令超时", "命令失败", "不支持的架构", "无 DEX", "清单命名空间",
            "清单整数格式", "清单自定义属性", "清单重打包", "构建命令失败"}
 SHA = re.compile("[0-9a-f]{64}")
@@ -58,11 +59,13 @@ def identity():
 
 
 def run_shard(info, name, apps):
+    if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted":
+        raise RuntimeError("仅允许在 GitHub 托管运行器上执行应用回归")
     import build
     import device
     from catalog import DATA, save
 
-    if build.run(build.CLI, "--version").strip() != "shield " + info["tag"][1:]:
+    if info is not None and build.run(build.CLI, "--version").strip() != "shield " + info["tag"][1:]:
         raise ValueError("CLI 版本与发布标签不一致")
     os.umask(0o077)
     build.key()
@@ -70,7 +73,8 @@ def run_shard(info, name, apps):
     results = []
 
     def checkpoint():
-        save(Path(os.environ["PART"]), dict(info=info, shard=name, records=records))
+        if info is not None:
+            save(Path(os.environ["PART"]), dict(info=info, shard=name, records=records))
 
     for app in apps:
         pkg = app["package"]
@@ -97,6 +101,33 @@ def run_shard(info, name, apps):
         if case.get("reason"):
             records[pkg]["reasons"][variant] = case["reason"]
         checkpoint()
+    return records
+
+
+# 固定包名，清单变动或样本缺失时必须显式更新。
+COMPAT = (
+    "com.martinmimigames.simplefileexplorer", "com.martinmimigames.tinymusicplayer",
+    "com.martinmimigames.littlemusicplayer", "nodomain.playmaker", "nodomain.hoopdraw",
+    "com.dede.android_eggs", "org.bandev.buddhaquotes", "subins2000.manglish",
+    "simbio.se.nheengare", "opencontacts.open.com.opencontacts", "nz.eloque.foss_wallet",
+)
+
+
+def source_compat():
+    apps = {app["package"]: app for app in samples(1000)}
+    records = run_shard(None, "35-source", [apps[pkg] for pkg in COMPAT])
+    ok = True
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+        print("## 源码定向回归 · API 35 ·", os.environ["GITHUB_SHA"], file=out)
+        print("|包名|构建|原包|仅重签|加固包|诊断|\n|---|---|---|---|---|---|", file=out)
+        for pkg in COMPAT:
+            row = records.get(pkg, {})
+            steps = [row.get(key, MISSING) for key in ("build", *VARIANTS)]
+            ok &= all(step == PASS for step in steps)
+            reasons = "、".join(r for r in row.get("reasons", {}).values() if r in REASONS)
+            print("", pkg, *steps, reasons, "", sep="|", file=out)
+    if not ok:
+        raise SystemExit("定向样本存在失败或缺项")
 
 
 def read_part(path, info, name, apps):
@@ -199,7 +230,9 @@ small{{overflow-wrap:anywhere}}input:checked~table .pass{{display:none}}
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "plan":
+    if sys.argv[1] == "source":
+        source_compat()
+    elif sys.argv[1] == "plan":
         if not TAG.fullmatch(os.environ["TAG"]):
             raise ValueError("无效版本标签")
         print(json.dumps(list(shards(samples(int(os.environ["COUNT"]))))))

@@ -201,3 +201,29 @@ class ReleaseRegression(unittest.TestCase):
             self.assertEqual(device.crash_reason("test.app"), "Java 崩溃")
             self.assertEqual(device.crash_reason("test.other"), "AndroidX 初始化类型错误")
             self.assertIsNone(device.crash_reason("test"))
+
+    def test_源码回归拒绝缺项且不允许本地执行(self):
+        with patch.dict(os.environ, GITHUB_ACTIONS="false"):
+            with self.assertRaisesRegex(RuntimeError, "GitHub"):
+                lab.source_compat()
+        rows = {pkg: dict.fromkeys(("build", *lab.VARIANTS), lab.PASS) for pkg in lab.COMPAT}
+        summary = self.root / "summary.md"
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="a" * 40), \
+                patch.object(lab, "run_shard", return_value=rows):
+            lab.source_compat()
+            del rows[lab.COMPAT[-1]]["protected"]
+            with self.assertRaises(SystemExit):
+                lab.source_compat()
+            self.assertIn(lab.MISSING, summary.read_text())
+
+    def test_崩溃分类只返回公开的诊断(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        for marker, reason in [("GeneratedComponent", "依赖注入初始化失败"),
+                               ("SQLiteException: no such table: private", "数据库表缺失"),
+                               ("NoClassDefFoundError", "类加载失败"),
+                               ("UnsatisfiedLinkError", "原生库加载失败")]:
+            log = "FATAL EXCEPTION: main\nProcess: test.app, PID: 2\n" + marker
+            with patch.object(device, "adb", return_value=log):
+                self.assertEqual(device.crash_reason("test.app"), reason)
+                self.assertIn(reason, lab.REASONS)
