@@ -627,6 +627,14 @@ fn protect_apk_inner(
     }
     crate::runtime_ui::write_manifest(&apk_dir, &opts.runtime_ui).map_err(ShieldError::from)?;
     print_success("Manifest修改完成");
+    crate::protect::dex::prepare_sugar_models(
+        &java,
+        opts.ui_packer_path
+            .as_deref()
+            .or(opts.xop_pvm2_packer_path.as_deref()),
+        &apk_dir,
+    )
+    .map_err(ShieldError::from)?;
     if opts.runtime_ui.runtime_enabled() {
         let message = format!("运行时界面策略：防截图={}，ADB={}，前台环境复查={}；FLAG_SECURE 不阻止视图树读取，ADB 为环境状态", opts.runtime_ui.secure_screen, opts.runtime_ui.adb_policy.as_str(), opts.runtime_ui.runtime_recheck);
         emit_progress(
