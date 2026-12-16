@@ -606,6 +606,7 @@ fn main() {
             protect_aab,
             workspace::load_workspace,
             workspace::save_workspace,
+            workspace::set_job_status,
             workspace::inspect_artifact,
             workspace::scan_batch,
             workspace::allocate_batch,

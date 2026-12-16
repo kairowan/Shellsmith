@@ -7,7 +7,16 @@ export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/29.0.14206865"
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 cargo install cargo-ndk --locked
 rustup toolchain install 1.77.2 --profile minimal --target armv7-linux-androideabi
-make build-stub
+# 托管运行器偶遇依赖仓库限流。仅重试明确的临时网络错误，保留原始构建日志。
+for attempt in 1 2 3; do
+  if make build-stub 2>&1 | tee "$RUNNER_TEMP/source-stub.log"; then
+    break
+  fi
+  if [[ "$attempt" == 3 ]] || ! grep -Eiq '429 Too Many Requests|status code (429|502|503|504)|Read timed out|Connection timed out' "$RUNNER_TEMP/source-stub.log"; then
+    exit 1
+  fi
+  sleep "$((attempt * 30))"
+done
 cargo build --locked --release -p shield-cli
 bundle="$RUNNER_TEMP/source"
 mkdir -p "$bundle/bin" "$bundle/lib" "$bundle/resources"

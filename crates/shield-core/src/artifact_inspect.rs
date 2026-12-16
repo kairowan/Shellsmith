@@ -1,5 +1,5 @@
 //! 只读产物检查，实际设备和渠道结论另外记录。
-use crate::protection_report::{checked_archive, file_sha256, report_path};
+use crate::protection_report::{checked_archive, file_sha256, report_path, Pvm2SkipReason};
 use anyhow::{ensure, Context, Result};
 use goblin::elf::{program_header::PT_LOAD, Elf};
 use serde::Serialize;
@@ -18,6 +18,7 @@ struct Library {
     name: String,
     abi: &'static str,
     size: u64,
+    abi_mismatch: bool,
     elf_16k: bool,
     zip_16k: Option<bool>,
     needed: Vec<String>,
@@ -57,8 +58,10 @@ fn library(name: String, bytes: &[u8], zip_16k: Option<bool>) -> Result<Library>
             && p.p_align >= 16384
             && p.p_offset % 16384 == p.p_vaddr % 16384;
     }
+    let abi_mismatch = path_abi(&name).is_some_and(|declared| declared != abi);
     Ok(Library {
         name,
+        abi_mismatch,
         abi,
         size: bytes.len() as u64,
         elf_16k: aligned,
@@ -67,9 +70,19 @@ fn library(name: String, bytes: &[u8], zip_16k: Option<bool>) -> Result<Library>
         unresolved: vec![],
     })
 }
+fn path_abi(name: &str) -> Option<&str> {
+    let parent = name.rsplit('/').nth(1)?;
+    matches!(
+        parent,
+        "arm64-v8a" | "armeabi-v7a" | "x86_64" | "x86" | "riscv64"
+    )
+    .then_some(parent)
+}
+
 fn resolve(libs: &mut [Library]) {
     let names: BTreeSet<_> = libs
         .iter()
+        .filter(|l| !l.abi_mismatch && l.abi != "unknown")
         .map(|l| (l.abi, l.name.rsplit('/').next().unwrap().to_owned()))
         .collect();
     for lib in libs {
@@ -105,11 +118,24 @@ fn frameworks(name: &str, found: &mut BTreeSet<&'static str>) {
         ("/libreactnativejni.so", "React Native"),
         ("/libunity.so", "Unity"),
         ("/libweexcore.so", "Weex"),
+        ("/libil2cpp.so", "Unity"),
+        ("/libUE4.so", "Unreal Engine"),
+        ("/libUnreal.so", "Unreal Engine"),
+        ("/libmonodroid.so", "Xamarin / .NET"),
+        ("/libgodot_android.so", "Godot"),
+        ("assets/www/cordova.js", "Cordova"),
+        ("assets/capacitor.config.json", "Capacitor"),
+        ("assets/flutter_assets/AssetManifest.bin", "Flutter"),
         ("assets/index.android.bundle", "React Native"),
     ] {
         if name.ends_with(suffix) {
             found.insert(label);
         }
+    }
+    if name.rsplit('/').next().is_some_and(|n| {
+        (n.starts_with("libQt5Core") || n.starts_with("libQt6Core")) && n.ends_with(".so")
+    }) {
+        found.insert("Qt");
     }
     if name.contains("assets/apps/") && name.ends_with("/www/manifest.json") {
         found.insert("uni-app");
@@ -146,6 +172,40 @@ fn metrics(path: &Path, sha: &str) -> Result<Value> {
             result[key] = data["metrics"][key].clone();
         }
     }
+    for (numerator, denominator, percent) in [
+        (
+            "verified_methods",
+            "selected_methods",
+            "method_coverage_percent",
+        ),
+        (
+            "protected_instruction_bytes",
+            "selected_instruction_bytes",
+            "instruction_coverage_percent",
+        ),
+    ] {
+        if let (Some(n), Some(d)) = (result[numerator].as_u64(), result[denominator].as_u64()) {
+            ensure!(n <= d, "报告指标超出选中范围");
+            if d == 0 {
+                result.as_object_mut().unwrap().remove(percent);
+            } else if let Some(value) = result[percent].as_f64() {
+                ensure!(
+                    (value - 100.0 * n as f64 / d as f64).abs() <= 0.011,
+                    "报告覆盖率与计数不符"
+                );
+            }
+        }
+    }
+    for (key, value) in result.as_object().unwrap() {
+        if key.ends_with("_percent") {
+            ensure!(
+                value.as_f64().is_some_and(|v| (0.0..=100.0).contains(&v)),
+                "报告百分比超出范围"
+            );
+        } else {
+            ensure!(value.is_u64(), "报告数量无效");
+        }
+    }
     if result["required_methods"].as_u64() == Some(0) {
         result
             .as_object_mut()
@@ -153,10 +213,16 @@ fn metrics(path: &Path, sha: &str) -> Result<Value> {
             .remove("required_coverage_percent");
     }
     if let Some(rows) = data["methods"].as_array() {
-        let skipped = rows
-            .iter()
-            .filter(|m| m["transform_status"] == "skipped")
-            .count();
+        let mut reasons = BTreeMap::new();
+        let mut skipped = 0;
+        for m in rows.iter().filter(|m| m["transform_status"] == "skipped") {
+            skipped += 1;
+            let label = Pvm2SkipReason::classify(m["reason"].as_str().unwrap_or_default()).label();
+            *reasons.entry(label).or_insert(0usize) += 1;
+        }
+        if skipped > 0 {
+            result["skip_reasons"] = json!(reasons);
+        }
         if !rows.is_empty() || result["selected_methods"].is_number() {
             result["skipped_methods"] = skipped.into();
         }
@@ -273,16 +339,36 @@ pub fn inspect(path: &Path) -> Result<Value> {
         report = metrics(path, &hash)?;
         sha = Some(hash);
     }
+    let reasons = report
+        .as_object_mut()
+        .and_then(|obj| obj.remove("skip_reasons"));
     resolve(&mut libs);
     libs.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(
-        json!({"sha256":sha,"bytes":size,"frameworks":signals,"libraries":libs,"resources":resources,"modules":modules,"dex":dex,"metrics":report}),
+        json!({"sha256":sha,"bytes":size,"skip_reasons":reasons,"frameworks":signals,"libraries":libs,"resources":resources,"modules":modules,"dex":dex,"metrics":report}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 按目录识别架构且兼容混合模块() {
+        assert_eq!(path_abi("base/lib/x86_64/foo.so"), Some("x86_64"));
+        assert_eq!(path_abi("real/foo.so"), None);
+        let mut frameworks_found = BTreeSet::new();
+        for path in [
+            "base/assets/capacitor.config.json",
+            "app/lib/arm64-v8a/libQt6Core_arm64-v8a.so",
+            "base/assets/www/cordova.js",
+        ] {
+            frameworks(path, &mut frameworks_found);
+        }
+        assert_eq!(
+            frameworks_found,
+            BTreeSet::from(["Qt", "Cordova", "Capacitor"])
+        );
+    }
     #[test]
     fn 拒绝损坏库且识别混合框架() {
         assert!(library("x.so".into(), b"bad", None).is_err());
@@ -307,6 +393,11 @@ mod tests {
         fs::write(report_path(&p), fixture.to_string()).unwrap();
         let result = metrics(&p, "abc").unwrap();
         assert_eq!(result["skipped_methods"], 7);
+        assert_eq!(result["skip_reasons"].as_object().unwrap().len(), 1);
+        let mut bad = fixture;
+        bad["metrics"]["method_coverage_percent"] = 100.into();
+        fs::write(report_path(&p), bad.to_string()).unwrap();
+        assert!(metrics(&p, "abc").is_err());
         assert_eq!(result["method_coverage_percent"], 80);
         assert_eq!(result["instruction_coverage_percent"], 91.62);
         assert_eq!(result["conversion_success_percent"], 100);

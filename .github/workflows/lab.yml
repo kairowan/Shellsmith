@@ -232,7 +232,7 @@ jobs:
 
   report:
     needs: [plan, test]
-    if: ${{ !cancelled() && needs.plan.outputs.tag != '' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.tag != '' }}
     name: 逐应用报告 · ${{ needs.plan.outputs.tag }}
     runs-on: ubuntu-24.04
     outputs:

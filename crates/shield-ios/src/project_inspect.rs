@@ -98,14 +98,15 @@ pub struct IosProjectInspection {
 impl IosProjectInspection {
     pub fn primary_application_target(&self) -> Option<&IosTargetInspection> {
         let scheme = self.requested_scheme.as_deref();
-        self.targets
-            .iter()
-            .find(|target| target.is_application() && Some(target.name.as_str()) == scheme)
-            .or_else(|| {
-                let mut candidates = self.targets.iter().filter(|t| t.is_application());
-                let first = candidates.next()?;
-                candidates.next().is_none().then_some(first)
-            })
+        let mut applications = self.targets.iter().filter(|target| target.is_application());
+        let mut matching = applications
+            .clone()
+            .filter(|target| Some(target.name.as_str()) == scheme);
+        if let Some(first) = matching.next() {
+            return matching.next().is_none().then_some(first);
+        }
+        let only = applications.next()?;
+        applications.next().is_none().then_some(only)
     }
 }
 
@@ -246,7 +247,7 @@ pub(crate) fn validate_protection_target(
     }
     let target = inspection
         .primary_application_target()
-        .context("所选 scheme 不是应用 target，不能接入 iOS 保护")?;
+        .context("所选 scheme 无法唯一确定应用 target，请检查同名目标或单独选择工程")?;
     match target.team_id.as_deref() {
         Some(team_id) if team_id == expected_team_id => {}
         Some(team_id) => anyhow::bail!(
@@ -890,6 +891,15 @@ mod tests {
         ambiguous.requested_scheme = None;
         assert!(ambiguous.primary_application_target().is_none());
         ambiguous.requested_scheme = Some("Other".into());
+        assert_eq!(
+            ambiguous.primary_application_target().unwrap().name,
+            "Other"
+        );
+        let mut other = ambiguous.targets[1].clone();
+        other.project_file = Some("Other.xcodeproj".into());
+        ambiguous.targets.push(other);
+        assert!(ambiguous.primary_application_target().is_none());
+        ambiguous.targets[2].product_type = "com.apple.product-type.app-extension".into();
         assert_eq!(
             ambiguous.primary_application_target().unwrap().name,
             "Other"

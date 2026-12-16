@@ -128,7 +128,13 @@ fn resolve_input(
 }
 
 fn save(store: &CertificateStoreState, input: ProfileInput) -> Result<Profile, String> {
-    persist(store, resolve_input(store, input)?, None)
+    // 编辑名称也会复用旧凭据，不能覆盖并发轮换或恢复已删除的记录。
+    let previous = input
+        .id
+        .as_deref()
+        .map(|id| revision(store, id))
+        .transpose()?;
+    persist(store, resolve_input(store, input)?, previous.as_deref())
 }
 
 fn revision(store: &CertificateStoreState, id: &str) -> Result<String, String> {
@@ -360,7 +366,9 @@ mod tests {
             assert!(rotate(code).is_err());
             assert_eq!(prev, revision(&store, &id).unwrap());
         }
+        let pending_edit = resolve_input(&store, draft(Some(id.clone()), "")).unwrap();
         rotate("ok").unwrap();
+        assert!(persist(&store, pending_edit, Some(&prev)).is_err());
         assert_eq!(load(&store, &id).unwrap().api_key, "second-test-key");
         assert!(rotate("ok").is_err());
         let late = resolve_input(&store, draft(Some(id.clone()), "third-test-key")).unwrap();

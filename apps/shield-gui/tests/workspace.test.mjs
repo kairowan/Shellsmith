@@ -1,3 +1,4 @@
+import { setImmediate, setTimeout } from "node:timers";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createServer } from "vite";
@@ -34,10 +35,16 @@ test("恢复时只将执行中的项目转为中断，不修改快照", () => {
   assert.equal(jobs[1].status, "running");
 });
 test("同一应用的渠道隔离，拒绝同名渠道换包", () => {
-  const projects = upsert([config], { ...config, channel: "play" });
+  const projects = upsert([config], [{ ...config, channel: "play" }]);
   assert.equal(projects.length, 2);
-  assert.throws(() => upsert(projects, { ...config, identity: "app.other" }));
-  assert.equal(upsert(projects, { ...config, profile: "strict" }).length, 2);
+  assert.throws(() => upsert(projects, [{ ...config, identity: "app.other" }]));
+  assert.equal(upsert(projects, [{ ...config, profile: "strict" }]).length, 2);
+});
+test("同渠道 APK 与 AAB 分开保存，同格式不允许悄悄覆盖证书", () => {
+  const other = { ...config, input: "other.apk", certificate: "second" };
+  assert.throws(() => upsert([], [config, other]), /配置不一致/);
+  assert.equal(upsert([], [config, { ...other, input: "play.aab" }]).length, 2);
+  assert.equal(upsert([], [config, { ...config, input: "variant.apk" }]).length, 1);
 });
 test("输入、签名配置、服务凭据或目标变化时停止任务", () => {
   const job = { config, digest: "abc", credential: "original" };
@@ -59,7 +66,7 @@ test("旧版等待任务不能直接写入原包目录", () => {
   assert.equal(recover({ jobs: [{ status: "queued" }] }).jobs[0].status, "interrupted");
 });
 test("同渠道可以保存两种格式", () => {
-  assert.equal(upsert([config], { ...config, input: "demo.aab" }).length, 2);
+  assert.equal(upsert([config], [{ ...config, input: "demo.aab" }]).length, 2);
 });
 test("两百个任务只启动有限数量的工作线程，暂停后不领新任务", async () => {
   for (const [requested, expected] of [
@@ -96,4 +103,41 @@ test("两百个任务只启动有限数量的工作线程，暂停后不领新�
     () => paused,
   );
   assert.deepEqual(started, [1, 2]);
+});
+
+test("资源收紧时先等在跑任务完成，恢复后可继续并发", async () => {
+  const sizes = [3, 1, 1, 1, 2];
+  let active = 0;
+  const starts = [];
+  const release = [];
+  const result = pool(
+    [1, 2, 3, 4, 5, 6],
+    4,
+    async (n) => {
+      starts.push(++active);
+      await new Promise((resolve) => {
+        release[n] = resolve;
+      });
+      active--;
+    },
+    () => false,
+    async () => sizes.shift() ?? 2,
+  );
+  for (let n = 1; n <= 6; n++) {
+    await new Promise((resolve) => setImmediate(resolve));
+    release[n]();
+  }
+  await result;
+  assert.deepEqual(starts, [1, 2, 3, 1, 1, 2]);
+});
+test("持久化异常后不领新任务并等待在跑任务", async () => {
+  const seen = [];
+  await assert.rejects(
+    pool([1, 2, 3, 4], 2, async (n) => {
+      if (n === 1) throw Error("写入失败");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      seen.push(n);
+    }),
+  );
+  assert.deepEqual(seen, [2]);
 });

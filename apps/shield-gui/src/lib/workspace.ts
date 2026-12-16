@@ -33,6 +33,7 @@ export type Workspace = { projects: Channel[]; jobs: Job[] };
 type Library = {
   name: string;
   abi: string;
+  abi_mismatch: boolean;
   size: number;
   needed: string[];
   unresolved: string[];
@@ -46,6 +47,7 @@ type Artifact = {
   frameworks: string[];
   libraries: Library[];
   modules: Record<string, number>;
+  skip_reasons?: Record<string, number> | null;
   metrics: Record<string, number> | null;
   sha256: string | null;
 };
@@ -66,12 +68,20 @@ export function recover(data: Workspace): Workspace {
     ),
   };
 }
-export function upsert(projects: Channel[], c: Channel) {
-  const match = projects.find(
-    (p) => p.project === c.project && p.channel === c.channel && bundle(p.input) === bundle(c.input),
-  );
-  if (match && match.identity !== c.identity) throw Error("包名与已保存渠道不同，请新建渠道");
-  return [c, ...projects.filter((p) => p !== match)];
+export function upsert(projects: Channel[], incoming: Channel[]) {
+  const key = (c: Channel) => JSON.stringify([c.project, c.channel, bundle(c.input)]);
+  const saved = new Map(projects.map((c) => [key(c), c]));
+  const next = new Map<string, Channel>();
+  for (const c of incoming) {
+    const id = key(c);
+    const previous = next.get(id);
+    const match = previous ?? saved.get(id);
+    if (match && match.identity !== c.identity) throw Error("包名与已保存渠道不同，请新建渠道");
+    if (previous && (Object.keys(blank) as (keyof Channel)[]).some((k) => k !== "input" && previous[k] !== c[k]))
+      throw Error("同批次相同渠道和格式的配置不一致，请区分渠道名或统一配置：" + c.channel);
+    next.set(id, c);
+  }
+  return [...Array.from(next.values()).reverse(), ...projects.filter((p) => !next.has(key(p)))];
 }
 export async function analyze(path: string, cert?: string, directory = false): Promise<Analysis> {
   const artifact = await invoke<Artifact>("inspect_artifact", { path });
@@ -129,24 +139,41 @@ export async function pool<T>(
   limit: number,
   work: (item: T, index: number) => Promise<void>,
   stop = () => false,
+  budget?: () => Promise<number>,
 ) {
   let index = 0;
-  const size = Math.min(items.length, 4, Math.max(1, Math.floor(limit) || 1));
-  async function worker() {
-    while (!stop() && index < items.length) {
-      const i = index++;
-      await work(items[i], i);
+  const cap = Math.min(items.length, 4, Math.max(1, Math.floor(limit) || 1));
+  const active = new Set<Promise<void>>();
+  let failure: { reason: unknown } | undefined;
+  try {
+    while (index < items.length && !stop() && !failure) {
+      const size = budget ? Math.max(1, Math.min(cap, Math.floor(await budget()) || 1)) : cap;
+      while (active.size < size && index < items.length && !stop() && !failure) {
+        const i = index++;
+        const task = work(items[i], i)
+          .catch((reason) => {
+            failure = { reason };
+          })
+          .finally(() => active.delete(task));
+        active.add(task);
+      }
+      if (active.size) await Promise.race(active);
     }
+  } finally {
+    await Promise.all(active);
   }
-  const results = await Promise.allSettled(Array.from({ length: size }, worker));
-  for (const result of results) if (result.status === "rejected") throw result.reason;
+  if (failure) throw failure.reason;
 }
+
+// 只在同一会话内复用已通过的预检结论，不保留完整 ELF 和资源清单。
+const checked = new WeakMap<Channel, string>();
 export async function prepare(c: Channel, file: Package, parent: string | null): Promise<Job> {
   if (!c.certificate || !c.project.trim() || !c.channel.trim()) throw Error("请确认项目、渠道和签名证书");
+  const credential = await stamp(c);
   const info = await analyze(c.input, c.certificate);
   const config = validate(c, info);
   if (info.artifact.sha256 !== file.digest || c.input !== file.input) throw Error("原包已改变，请重新导入");
-  const credential = await stamp(config);
+  checked.set(config, JSON.stringify([config, file.digest, credential]));
   return {
     id: "batch-" + crypto.randomUUID(),
     config,
@@ -170,6 +197,16 @@ export async function allocate(jobs: Job[]) {
 export async function reportBatch(jobs: Job[]) {
   const directory = dirname(jobs[0].output);
   const rows = jobs.map((j) => ({
+    job_id: j.id,
+    input_bytes: j.bytes,
+    stage:
+      j.status === "failed"
+        ? "预检或任务启动失败"
+        : j.status === "cancelled"
+          ? "已取消"
+          : j.status === "interrupted"
+            ? "中断"
+            : null,
     project: j.config.project,
     channel: j.config.channel,
     input: basename(j.config.input),
@@ -185,13 +222,14 @@ export function verifySnapshot(job: Job, info: Analysis, credential: string, exi
 }
 export async function execute(job: Job, cancelled: () => boolean, roots: string[]) {
   const { config: c, id, output } = job;
-  const [info, key, exists] = await Promise.all([
-    analyze(c.input, c.certificate),
+  const [key] = await Promise.all([
     stamp(c),
-    api.checkFileExists(output),
-    invoke("check_batch_output", { roots, output }),
+    invoke("check_batch_output", { roots, output, input: c.input, digest: job.digest }),
   ]);
-  verifySnapshot(job, info, key, exists);
+  if (key !== job.credential) throw Error("签名证书或授权已变化，请重新入队");
+  if (checked.get(c) !== JSON.stringify([c, job.digest, key])) {
+    verifySnapshot(job, await analyze(c.input, c.certificate), key, false);
+  }
   if (cancelled()) return "cancelled" as const;
   const prefixes = c.prefixes.split(/[\s,]+/).filter(Boolean);
   if (bundle(c.input))

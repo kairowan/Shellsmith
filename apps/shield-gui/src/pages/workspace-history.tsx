@@ -9,6 +9,7 @@ type Row = {
   id: string;
   project?: string;
   profile?: string;
+  identity?: string;
   channel?: string;
   kind: string;
   input: string;
@@ -24,6 +25,8 @@ type Row = {
   reason?: string;
   failure?: { reasons: Record<string, number> };
   artifact?: {
+    abi_issues?: number;
+    skip_reasons?: Record<string, number>;
     metrics?: Record<string, number>;
     sha256: string;
     resources: number;
@@ -41,15 +44,21 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
   const [filter, setFilter] = useState("");
   useEffect(() => {
     let alive = true;
-    invoke<Row[]>("history_page", { offset })
-      .then((data) => {
-        if (alive) setRows(data);
-      })
-      .catch((e) => notifyError(String(e)));
+    const timer = window.setTimeout(
+      () => {
+        void invoke<Row[]>("history_page", { offset, filter })
+          .then((data) => {
+            if (alive) setRows(data);
+          })
+          .catch((e) => notifyError(String(e)));
+      },
+      filter ? 200 : 0,
+    );
     return () => {
+      window.clearTimeout(timer);
       alive = false;
     };
-  }, [offset, revision]);
+  }, [offset, revision, filter]);
   async function download(html: boolean) {
     try {
       if (await invoke("export_comparison", { ids: selected.map((r) => r.id), html }))
@@ -95,6 +104,14 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
       en ? "Conversion success %" : "转换成功率 %",
       (r) => r.artifact?.metrics?.conversion_success_percent?.toFixed(2),
     ],
+    [en ? "ABI mismatches" : "架构不符", (r) => r.artifact?.abi_issues],
+    [
+      en ? "Skip reasons" : "跳过原因",
+      (r) =>
+        Object.entries(r.artifact?.skip_reasons ?? {})
+          .map(([k, v]) => k + " × " + v)
+          .join("、") || null,
+    ],
     [en ? "Skipped" : "跳过方法", (r) => r.artifact?.metrics?.skipped_methods],
     ["SHA-256", (r) => r.artifact?.sha256],
     ...Array.from(new Set(selected.flatMap((r) => Object.keys(r.stages)))).map(
@@ -106,10 +123,13 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
       <div className="flex flex-wrap items-center gap-2">
         <input
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) => {
+            setOffset(0);
+            setFilter(e.target.value);
+          }}
           className="mr-auto rounded-lg border bg-background p-2"
           aria-label={en ? "Filter" : "筛选"}
-          placeholder={en ? "Filter this page" : "按项目、渠道或文件筛选本页"}
+          placeholder={en ? "Search all runs" : "搜索所有项目、渠道、包名或文件"}
         />
         {["HTML", "JSON"].map((format) => (
           <AppButton
@@ -131,6 +151,16 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
             </strong>
             <button onClick={() => setSelected([])}>{en ? "Clear selection" : "清空选择"}</button>
           </div>
+          {selected.length === 2 &&
+            (["identity", "profile", "kind", "channel"] as const).some(
+              (k) => selected[0][k] !== selected[1][k],
+            ) && (
+              <p role="status" className="py-2 text-amber-700">
+                {en
+                  ? "Different applications, channels or profiles. Review scope before comparing."
+                  : "两次任务的应用、渠道、任务类型或策略不同，请先核对比较范围。"}
+              </p>
+            )}
           <table className="mt-2 w-full table-fixed text-left text-xs">
             <thead>
               <tr>
@@ -167,56 +197,52 @@ export function WorkspaceHistory({ en, revision }: { en: boolean; revision: numb
           ? "Select any two runs. First selection is the baseline."
           : "勾选两条记录对比，先选的作为基线。可跨页选择。"}
       </p>
-      {rows
-        .filter((r) =>
-          [r.project, r.channel, basename(r.input)].join(" ").toLowerCase().includes(filter.toLowerCase()),
-        )
-        .map((r) => {
-          const checked = selected.some((a) => a.id === r.id);
-          return (
-            <div key={r.id} className="flex items-center gap-4 rounded-xl border bg-card p-4">
-              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  disabled={!checked && selected.length === 2}
-                  onChange={() => setSelected(checked ? selected.filter((a) => a.id !== r.id) : [...selected, r])}
-                />
-                <span className="min-w-0 break-all">
-                  {r.project && r.project + " / " + r.channel + " · "}
-                  {basename(r.input)}
-                  <small className="block text-muted-foreground">
-                    {new Date(r.started).toLocaleString()} · {r.kind} · {r.elapsed} ms
-                  </small>
-                  {r.status === "failed" && (
-                    <span className="block text-destructive">
-                      {r.step} · {r.reason} {r.failure && JSON.stringify(r.failure.reasons)}
-                    </span>
-                  )}
-                </span>
-              </label>
-              <span className={r.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
-                {r.status}
+      {rows.slice(0, 50).map((r) => {
+        const checked = selected.some((a) => a.id === r.id);
+        return (
+          <div key={r.id} className="flex items-center gap-4 rounded-xl border bg-card p-4">
+            <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={!checked && selected.length === 2}
+                onChange={() => setSelected(checked ? selected.filter((a) => a.id !== r.id) : [...selected, r])}
+              />
+              <span className="min-w-0 break-all">
+                {r.project && r.project + " / " + r.channel + " · "}
+                {basename(r.input)}
+                <small className="block text-muted-foreground">
+                  {new Date(r.started).toLocaleString()} · {r.kind} · {r.elapsed} ms
+                </small>
+                {r.status === "failed" && (
+                  <span className="block text-destructive">
+                    {r.step} · {r.reason} {r.failure && JSON.stringify(r.failure.reasons)}
+                  </span>
+                )}
               </span>
-              {r.status === "succeeded" && r.output && (
-                <AppButton
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void api.showInFolder(r.output).catch((e) => notifyError(String(e)))}
-                >
-                  {en ? "Reveal" : "定位"}
-                </AppButton>
-              )}
-            </div>
-          );
-        })}
+            </label>
+            <span className={r.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+              {r.status}
+            </span>
+            {r.status === "succeeded" && r.output && (
+              <AppButton
+                size="sm"
+                variant="secondary"
+                onClick={() => void api.showInFolder(r.output).catch((e) => notifyError(String(e)))}
+              >
+                {en ? "Reveal" : "定位"}
+              </AppButton>
+            )}
+          </div>
+        );
+      })}
       {!rows.length && <p>{en ? "No history here yet." : "本页还没有任务记录。"}</p>}
       <div className="flex items-center gap-4">
         <button disabled={!offset} onClick={() => setOffset(offset - 50)}>
           {en ? "Previous" : "上一页"}
         </button>
         {offset / 50 + 1}
-        <button disabled={rows.length < 50} onClick={() => setOffset(offset + 50)}>
+        <button disabled={rows.length <= 50} onClick={() => setOffset(offset + 50)}>
           {en ? "Next" : "下一页"}
         </button>
       </div>

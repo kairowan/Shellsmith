@@ -80,7 +80,7 @@ pub enum Pvm2SkipReason {
 }
 
 impl Pvm2SkipReason {
-    fn classify(reason: &str) -> Self {
+    pub(crate) fn classify(reason: &str) -> Self {
         if let Some((scope, restriction)) = reason.split_once(':') {
             if matches!(
                 scope,
@@ -121,7 +121,7 @@ impl Pvm2SkipReason {
         }
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::NoCode => "无 DEX 方法体（Native/抽象方法）",
             Self::Initializer => "构造器/静态初始化器",

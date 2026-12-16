@@ -77,9 +77,18 @@ pub(crate) async fn allocate_batch(
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-pub(crate) async fn check_batch_output(roots: Vec<PathBuf>, output: PathBuf) -> Result<(), String> {
+pub(crate) async fn check_batch_output(
+    roots: Vec<PathBuf>,
+    output: PathBuf,
+    input: PathBuf,
+    digest: String,
+) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        batch::verify_destination(&roots, &output).map_err(|e| format!("{e:#}"))
+        batch::verify_destination(&roots, &output).map_err(|e| format!("{e:#}"))?;
+        let size = fs::metadata(&input).map_err(|e| e.to_string())?.len();
+        batch::check_space(output.parent().ok_or("缺少输出目录")?, size)
+            .map_err(|e| e.to_string())?;
+        batch::verify_input(&input, &digest).map_err(|e| format!("{e:#}"))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -94,9 +103,31 @@ pub(crate) async fn batch_limit(largest: u64) -> Result<usize, String> {
 pub(crate) async fn batch_report(
     roots: Vec<PathBuf>,
     directory: PathBuf,
-    rows: Vec<batch::ReportRow>,
+    mut rows: Vec<batch::ReportRow>,
+    store: State<'_, CertificateStoreState>,
 ) -> Result<(), String> {
+    let conn = store.open()?;
     tokio::task::spawn_blocking(move || {
+        for row in &mut rows {
+            let summary: Option<String> = conn
+                .query_row(
+                    "SELECT summary FROM workflow_history WHERE id=?1",
+                    [&row.job_id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(raw) = summary {
+                let v: Value = serde_json::from_str(&raw).map_err(|_| "历史记录损坏")?;
+                row.elapsed_ms = v["elapsed"].as_u64();
+                row.output_bytes = v["after"].as_u64();
+                row.signed = v["signed"].as_bool();
+                row.stage = v["reason"]
+                    .as_str()
+                    .or_else(|| v["step"].as_str())
+                    .map(str::to_owned);
+            }
+        }
         batch::report(&roots, &directory, &rows, true, true).map_err(|e| format!("{e:#}"))
     })
     .await
@@ -124,6 +155,18 @@ fn read_workspace(conn: &rusqlite::Connection) -> Result<Workspace, String> {
     };
     let mut workspace: Workspace =
         serde_json::from_str(&data).map_err(|_| "项目记录损坏，已停止写入")?;
+    let mut states = conn
+        .prepare("SELECT id,status FROM workflow_progress")
+        .map_err(|e| e.to_string())?;
+    let progress = states
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .and_then(|rows| rows.collect::<rusqlite::Result<std::collections::HashMap<_, _>>>())
+        .map_err(|e| e.to_string())?;
+    for job in &mut workspace.jobs {
+        if let Some(status) = progress.get(&job.id) {
+            job.status.clone_from(status);
+        }
+    }
     // 终态历史可能已提交，而前端还没来得及更新队列。
     for job in workspace.jobs.iter_mut().filter(|j| j.status == "running") {
         let summary: Option<String> = conn
@@ -153,8 +196,53 @@ pub(crate) async fn save_workspace(
     if json.len() > 8 << 20 {
         return Err("项目和等待队列超过 8 MiB".into());
     }
-    store.open()?.execute("INSERT INTO app_state(key,value) VALUES('workflow_v1',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[json]).map_err(|e|e.to_string())?;
+    let mut conn = store.open()?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("INSERT INTO app_state(key,value) VALUES('workflow_v1',?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[json]).map_err(|e|e.to_string())?;
+    // 全量快照已经带有最新状态，同一事务内重置增量，历史表独立保留。
+    tx.execute("DELETE FROM workflow_progress", [])
+        .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn transition(
+    conn: &rusqlite::Connection,
+    id: &str,
+    previous: &str,
+    status: &str,
+) -> Result<(), String> {
+    if !matches!(
+        (previous, status),
+        ("queued", "running" | "cancelled") | ("running", "failed" | "succeeded" | "cancelled")
+    ) {
+        return Err("无效的队列状态变更".into());
+    }
+    // 只允许已入队的任务发生一次合法迁移，旧数据库没有增量时回退到原始快照。
+    let changed = conn
+        .execute(
+            "INSERT INTO workflow_progress(id,status)
+        SELECT ?1,?2 WHERE coalesce(
+          (SELECT status FROM workflow_progress WHERE id=?1),
+          (SELECT json_extract(j.value,'$.status') FROM app_state s,json_each(s.value,'$.jobs') j
+           WHERE s.key='workflow_v1' AND json_extract(j.value,'$.id')=?1)
+        )=?3 ON CONFLICT(id) DO UPDATE SET status=excluded.status",
+            params![id, status, previous],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed != 1 {
+        return Err("任务状态已变化，请重新加载工作台".into());
+    }
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn set_job_status(
+    store: State<'_, CertificateStoreState>,
+    id: String,
+    previous: String,
+    status: String,
+) -> Result<(), String> {
+    transition(&store.open()?, &id, &previous, &status)
 }
 
 #[tauri::command]
@@ -219,23 +307,23 @@ pub(crate) fn record(
         name = &log.step;
         previous = log.timestamp_ms;
     }
+    *stages.entry(name.to_owned()).or_default() += task
+        .finished_at_ms
+        .unwrap_or(previous)
+        .saturating_sub(previous);
     let conn = store.open()?;
-    let config = conn
-        .query_row(
-            "SELECT value FROM app_state WHERE key='workflow_v1'",
-            [],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(|e| e.to_string())?
-        .and_then(|s| serde_json::from_str::<Workspace>(&s).ok())
-        .and_then(|data| data.jobs.into_iter().find(|j| j.id == task.task_id))
-        .map(|j| j.config);
+    let config = if task.task_id.starts_with("batch-") {
+        conn.query_row("SELECT json_extract(j.value,'$.config') FROM app_state s,json_each(s.value,'$.jobs') j WHERE s.key='workflow_v1' AND json_extract(j.value,'$.id')=?1",
+            [&task.task_id],|r|r.get::<_,String>(0)).optional().map_err(|e|e.to_string())?.and_then(|s|serde_json::from_str::<Channel>(&s).ok())
+    } else {
+        None
+    };
     // 留存完成时的数值快照。导出时不再读取可能被覆盖的产物。
     let artifact = if task.status == TaskStatus::Succeeded && task.kind != TaskKind::IosProtect {
         shield_core::artifact_inspect::inspect(Path::new(&task.output_path)).ok().map(|v|{
             let libs = v["libraries"].as_array().map_or(&[][..],Vec::as_slice);
             json!({"sha256":v["sha256"],"metrics":v["metrics"],"resources":v["resources"],"dex":v["dex"],
+                "skip_reasons":v["skip_reasons"],"abi_issues":libs.iter().filter(|l|l["abi_mismatch"]==true).count(),
                 "libraries":libs.len(),"elf_issues":libs.iter().filter(|l|l["elf_16k"]==false).count(),
                 "zip_issues":libs.iter().filter(|l|l["zip_16k"]==false).count(),
                 "unresolved":libs.iter().filter(|l|l["unresolved"].as_array().is_some_and(|a|!a.is_empty())).count()})
@@ -246,6 +334,7 @@ pub(crate) fn record(
     let summary = json!({"id":task.task_id,"kind":task.kind,"status":task.status,"step":task.current_step,
         "input":task.input_path,"output":task.output_path,"started":task.started_at_ms,
         "elapsed":task.finished_at_ms.unwrap_or(previous).saturating_sub(task.started_at_ms),
+        "identity":config.as_ref().map(|c|&c.identity),
         "profile":config.as_ref().map(|c|&c.profile),
         "project":config.as_ref().map(|c|&c.project),"channel":config.as_ref().map(|c|&c.channel),
         "artifact":artifact,"failure":task.pvm2_failure,"reason":failure_code,"signed": task.status==TaskStatus::Succeeded && (task.signing_started || task.kind==TaskKind::Sign || config.is_some()),
@@ -264,16 +353,30 @@ fn file_size(path: &str) -> Option<u64> {
 }
 
 #[tauri::command]
-pub(crate) fn history_page(
+pub(crate) async fn history_page(
     store: State<'_, CertificateStoreState>,
     offset: u32,
+    filter: Option<String>,
 ) -> Result<Vec<Value>, String> {
     let conn = store.open()?;
-    let mut stmt = conn
-        .prepare("SELECT summary FROM workflow_history ORDER BY started DESC,id LIMIT 50 OFFSET ?1")
-        .map_err(|e| e.to_string())?;
+    let filter = filter.unwrap_or_default();
+    tokio::task::spawn_blocking(move || history_rows(&conn, offset, filter.trim()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn history_rows(
+    conn: &rusqlite::Connection,
+    offset: u32,
+    filter: &str,
+) -> Result<Vec<Value>, String> {
+    let mut stmt=conn.prepare("SELECT summary FROM workflow_history WHERE ?2='' OR instr(lower(
+        coalesce(json_extract(summary,'$.project'),'')||' '||coalesce(json_extract(summary,'$.channel'),'')||' '||
+        coalesce(json_extract(summary,'$.identity'),'')||' '||coalesce(json_extract(summary,'$.input'),'')||' '||
+        coalesce(json_extract(summary,'$.output'),'')),lower(?2))>0 ORDER BY started DESC,id LIMIT 51 OFFSET ?1")
+        .map_err(|e|e.to_string())?;
     let rows = stmt
-        .query_map([offset], |r| r.get::<_, String>(0))
+        .query_map(params![offset, filter], |r| r.get::<_, String>(0))
         .map_err(|e| e.to_string())?;
     rows.map(|r| serde_json::from_str(&r.map_err(|e| e.to_string())?).map_err(|e| e.to_string()))
         .collect()
@@ -337,6 +440,9 @@ fn comparison(rows: &[Value], html: bool) -> Result<String, String> {
             "指令覆盖率 %",
             "/artifact/metrics/instruction_coverage_percent",
         ),
+        ("跳过方法", "/artifact/metrics/skipped_methods"),
+        ("跳过原因", "/artifact/skip_reasons"),
+        ("架构不符", "/artifact/abi_issues"),
         ("动态库", "/artifact/libraries"),
         ("资源", "/artifact/resources"),
         ("签名流程完成", "/signed"),
@@ -420,7 +526,7 @@ mod tests {
     #[test]
     fn 重启后已写入历史的任务不会重新执行() {
         let conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.execute_batch("CREATE TABLE app_state(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE workflow_history(id TEXT PRIMARY KEY,summary TEXT);").unwrap();
+        conn.execute_batch("CREATE TABLE workflow_progress(id TEXT PRIMARY KEY,status TEXT);CREATE TABLE app_state(key TEXT PRIMARY KEY,value TEXT);CREATE TABLE workflow_history(id TEXT PRIMARY KEY,summary TEXT);").unwrap();
         let config = json!({"project":"demo","channel":"test","input":"a.apk","directory":"out","certificate":"id","profile":"compat","prefixes":"","runtime_cert":"","local_bundle":false,"delivery":false,"byos":"","identity":"dev.demo"});
         let data = json!({"projects":[config],"jobs":[{"id":"a","config":config,"output":"out/a.apk","digest":"d","credential":"r","status":"running","parent":null}]});
         conn.execute(
@@ -434,6 +540,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(read_workspace(&conn).unwrap().jobs[0].status, "succeeded");
+        assert!(transition(&conn, "unknown", "queued", "running").is_err());
+        let mut data = data;
+        data["jobs"][0]["id"] = "b".into();
+        data["jobs"][0]["status"] = "queued".into();
+        conn.execute("UPDATE app_state SET value=?1", [data.to_string()])
+            .unwrap();
+        transition(&conn, "b", "queued", "running").unwrap();
+        assert!(transition(&conn, "b", "queued", "running").is_err());
+        assert_eq!(read_workspace(&conn).unwrap().jobs[0].status, "running");
+        transition(&conn, "b", "running", "failed").unwrap();
+        assert!(transition(&conn, "b", "running", "succeeded").is_err());
+        assert_eq!(read_workspace(&conn).unwrap().jobs[0].status, "failed");
+    }
+
+    #[test]
+    fn 大量历史可跨页按项目与渠道精确搜索() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        conn.execute_batch("CREATE TABLE workflow_history(id TEXT PRIMARY KEY,started INTEGER, summary TEXT NOT NULL)").unwrap();
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..2000 {
+            let row = json!({"project":"开发","channel":format!("Demo_{}%",i),"input":"a.apk"});
+            tx.execute(
+                "INSERT INTO workflow_history VALUES(?1,?2,?3)",
+                params![i.to_string(), i, row.to_string()],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        assert_eq!(history_rows(&conn, 1950, "开发").unwrap().len(), 50);
+        let rows = history_rows(&conn, 0, "demo_10%").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["channel"], "Demo_10%");
     }
 
     #[test]

@@ -71,6 +71,23 @@ function Inspection({ info, en }: { info: Analysis; en: boolean }) {
           ))}
         </div>
       )}
+      {a.metrics?.selected_methods != null && (
+        <p className="text-xs text-muted-foreground">
+          {en ? "Verified / selected methods" : "已验证 / 选中方法"} · {a.metrics.verified_methods ?? "—"} /{" "}
+          {a.metrics.selected_methods} ·{" "}
+          {en ? "Conversion success applies only to attempted methods." : "转换成功率仅针对尝试转换的方法。"}
+        </p>
+      )}
+      {a.skip_reasons && (
+        <details className="rounded-lg border p-3 text-xs" open>
+          <summary>{en ? "Why methods were skipped" : "跳过原因"}</summary>
+          {Object.entries(a.skip_reasons).map(([k, v]) => (
+            <p key={k}>
+              {k} · {v}
+            </p>
+          ))}
+        </details>
+      )}
       {a.sha256 && a.metrics?.method_coverage_percent == null && (
         <p className="text-xs text-muted-foreground">
           {en ? "No method coverage measurement" : "没有可用的方法覆盖率读数"}
@@ -87,7 +104,11 @@ function Inspection({ info, en }: { info: Analysis; en: boolean }) {
           {a.libraries.map((l, i) => (
             <details key={i} className="break-all py-2">
               <summary className="cursor-pointer">
-                {l.abi} · {basename(l.name)} · ELF {l.elf_16k ? "✓" : "×"} · ZIP{" "}
+                {l.abi}{" "}
+                {l.abi_mismatch && (
+                  <strong className="text-destructive">{en ? "ABI path mismatch" : "架构与目录不符"}</strong>
+                )}{" "}
+                · {basename(l.name)} · ELF {l.elf_16k ? "✓" : "×"} · ZIP{" "}
                 {l.zip_16k == null ? "—" : l.zip_16k ? "✓" : "×"}{" "}
                 {l.unresolved.length > 0 && "⚠ " + l.unresolved.length}
               </summary>
@@ -128,10 +149,15 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
   const [source, setSource] = useState("");
   const [details, setDetails] = useState<Record<string, string>>({});
   const writes = useRef(Promise.resolve());
-  const save = (update: (v: Workspace) => Workspace) => {
+  const save = (update: (v: Workspace) => Workspace, jobId?: string) => {
     const next = writes.current.then(async () => {
       const data = update(current.current);
-      await invoke("save_workspace", { data });
+      if (jobId) {
+        const previous = current.current.jobs.find((j) => j.id === jobId)?.status;
+        const status = data.jobs.find((j) => j.id === jobId)?.status;
+        if (!status || status === previous) return;
+        await invoke("set_job_status", { id: jobId, previous, status });
+      } else await invoke("save_workspace", { data });
       current.current = data;
       render(data);
     });
@@ -238,21 +264,28 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
     setPausing(false);
     try {
       const largest = Math.max(...jobs.map((j) => j.bytes));
-      const size = Math.min(jobs.length, limit, await invoke<number>("batch_limit", { largest }));
-      setEffective(size);
+      const budget = async () => {
+        const size = Math.min(jobs.length, limit, await invoke<number>("batch_limit", { largest }));
+        setEffective(size);
+        return size;
+      };
       await pool(
         jobs,
-        size,
+        limit,
         async (job) => {
           let claimed = false;
-          await save((v) => ({
-            ...v,
-            jobs: v.jobs.map((j) => {
-              if (j.id !== job.id || j.status !== "queued" || paused.current || cancel.current.has(j.id)) return j;
-              claimed = true;
-              return { ...j, status: "running" };
+          await save(
+            (v) => ({
+              ...v,
+              jobs: v.jobs.map((j) => {
+                if (j.id !== job.id || j.status !== "queued" || paused.current || cancel.current.has(j.id))
+                  return j;
+                claimed = true;
+                return { ...j, status: "running" };
+              }),
             }),
-          }));
+            job.id,
+          );
           if (!claimed) return;
           let status: Job["status"];
           try {
@@ -267,10 +300,11 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
             status = "failed";
             setDetails((v) => ({ ...v, [job.id]: String(e) }));
           }
-          await save((v) => ({ ...v, jobs: v.jobs.map((j) => (j.id === job.id ? { ...j, status } : j)) }));
+          await save((v) => ({ ...v, jobs: v.jobs.map((j) => (j.id === job.id ? { ...j, status } : j)) }), job.id);
           cancel.current.delete(job.id);
         },
         () => paused.current,
+        budget,
       );
       await writes.current;
       await finishReports(jobs);
@@ -285,10 +319,13 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
   }
   async function stop(j: Job) {
     cancel.current.add(j.id);
-    await save((v) => ({
-      ...v,
-      jobs: v.jobs.map((a) => (a.id === j.id && a.status === "queued" ? { ...a, status: "cancelled" } : a)),
-    }));
+    await save(
+      (v) => ({
+        ...v,
+        jobs: v.jobs.map((a) => (a.id === j.id && a.status === "queued" ? { ...a, status: "cancelled" } : a)),
+      }),
+      j.id,
+    );
     const status = current.current.jobs.find((a) => a.id === j.id)?.status;
     if (status === "running") {
       await api

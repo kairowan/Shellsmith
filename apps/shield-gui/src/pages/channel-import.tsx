@@ -173,8 +173,10 @@ export function ChannelImport({ active, en, disabled, projects, certs, profiles,
         setErrors(failures);
         return;
       }
-      let next = projects;
-      for (const job of jobs) next = upsert(next, job.config);
+      const next = upsert(
+        projects,
+        jobs.map((job) => job.config),
+      );
       await submit(next, mode === "save" ? [] : await allocate(jobs), mode === "run");
       if (mode === "save") notifySuccess(t("渠道配置已保存", "Channels saved"));
       else {
