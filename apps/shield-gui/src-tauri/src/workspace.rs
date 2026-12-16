@@ -6,7 +6,11 @@ use crate::{
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use shield_core::batch;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 use tauri::State;
 
 #[derive(Serialize, Deserialize)]
@@ -36,6 +40,10 @@ pub(crate) struct Job {
     credential: String,
     status: String,
     parent: Option<String>,
+    #[serde(default)]
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    bytes: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -46,7 +54,59 @@ pub(crate) struct Workspace {
 }
 
 #[tauri::command]
-pub(crate) fn load_workspace(store: State<'_, CertificateStoreState>) -> Result<Workspace, String> {
+pub(crate) async fn scan_batch(
+    paths: Vec<PathBuf>,
+    recursive: bool,
+) -> Result<batch::Scan, String> {
+    tokio::task::spawn_blocking(move || {
+        batch::scan(&paths, recursive).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub(crate) async fn allocate_batch(
+    roots: Vec<PathBuf>,
+    directory: PathBuf,
+    bytes: u64,
+) -> Result<PathBuf, String> {
+    tokio::task::spawn_blocking(move || {
+        batch::allocate(&roots, &directory, bytes).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub(crate) async fn check_batch_output(roots: Vec<PathBuf>, output: PathBuf) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        batch::verify_destination(&roots, &output).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub(crate) async fn batch_limit(largest: u64) -> Result<usize, String> {
+    tokio::task::spawn_blocking(move || batch::worker_limit(largest))
+        .await
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+pub(crate) async fn batch_report(
+    roots: Vec<PathBuf>,
+    directory: PathBuf,
+    rows: Vec<batch::ReportRow>,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        batch::report(&roots, &directory, &rows, true, true).map_err(|e| format!("{e:#}"))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub(crate) async fn load_workspace(
+    store: State<'_, CertificateStoreState>,
+) -> Result<Workspace, String> {
     read_workspace(&store.open()?)
 }
 
@@ -85,7 +145,7 @@ fn read_workspace(conn: &rusqlite::Connection) -> Result<Workspace, String> {
 }
 
 #[tauri::command]
-pub(crate) fn save_workspace(
+pub(crate) async fn save_workspace(
     store: State<'_, CertificateStoreState>,
     data: Workspace,
 ) -> Result<(), String> {

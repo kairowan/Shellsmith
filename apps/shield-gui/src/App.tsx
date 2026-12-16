@@ -53,11 +53,19 @@ export function App() {
   const certificatesState = useCertificatesState();
   const { updateInfo, setUpdateInfo, updateDialogOpen, setUpdateDialogOpen } = useAutoUpdateNotice();
   const { buildInfo, runtimeInfoLoaded, runtimeInfoRefreshing, refreshRuntimeInfo } = useRuntimeInfo();
-  const [runningTasks, setRunningTasks] = useState<Partial<Record<TaskKind, boolean>>>({});
+  const [activeTasks, setActiveTasks] = useState<Record<string, TaskKind>>({});
+  const runningTasks: Partial<Record<TaskKind, boolean>> = {};
+  for (const kind of Object.values(activeTasks)) runningTasks[kind] = true;
 
   useEffect(() => {
     const unlisten = onTauriEvent<TaskSnapshot>("task-state", (task) => {
-      setRunningTasks((current) => ({ ...current, [task.kind]: task.status === "running" }));
+      setActiveTasks((current) => {
+        if (task.status === "running" && current[task.task_id] === task.kind) return current;
+        const next = { ...current };
+        if (task.status === "running") next[task.task_id] = task.kind;
+        else delete next[task.task_id];
+        return next;
+      });
     });
     return () => { void unlisten.then((fn) => fn()); };
   }, []);

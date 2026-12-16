@@ -61,14 +61,14 @@ pub fn check_apk(path: &Path, apksigner_path: Option<&Path>) -> Result<ApkCheckO
     })
 }
 
-fn is_known_protection_marker(name: &str) -> bool {
+pub(crate) fn is_known_protection_marker(name: &str) -> bool {
     matches!(
         name,
         "assets/protector/config.json" | "assets/protector/dexes.zip" | "assets/protector/code.bin"
     )
 }
 
-fn contains_valid_mshd_block(reader: &mut impl Read, total_size: u64) -> Result<bool> {
+pub(crate) fn contains_valid_mshd_block(reader: &mut impl Read, total_size: u64) -> Result<bool> {
     const MSHD_HEADER_LEN: usize = 8;
     const OVERLAP_LEN: usize = MSHD_HEADER_LEN - 1;
     const BUFFER_LEN: usize = 64 * 1024;

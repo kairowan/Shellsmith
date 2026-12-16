@@ -1,24 +1,25 @@
 import { PreflightSummary } from "@/components/app/preflight-summary";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AppButton, SelectInput, TextInput } from "@/components/app/common";
+import { AppButton, SelectInput } from "@/components/app/common";
 import { api, onTauriEvent, openDirectoryDialog, openFileDialog, type TaskSnapshot } from "@/lib/tauri";
-import { basename, dirname, fileStem } from "@/lib/path";
-import { notifyError, notifySuccess } from "@/lib/notify";
+import { basename, dirname } from "@/lib/path";
+import { notifyError } from "@/lib/notify";
 import {
   analyze,
-  blank,
-  bundle,
+  allocate,
+  pool,
+  scanPackages,
+  reportBatch,
   execute,
   prepare,
   recover,
-  upsert,
-  validate,
   type Analysis,
   type Workspace,
   type Channel,
   type Job,
 } from "@/lib/workspace";
+import { ChannelImport, Pager } from "./channel-import";
 import { WorkspaceHistory } from "./workspace-history";
 import type { Locale } from "@/lib/i18n";
 
@@ -107,18 +108,21 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
   const en = locale === "en";
   const t = (zh: string, english: string) => (en ? english : zh);
   const [tab, setTab] = useState(0);
-  const [c, set] = useState<Channel>(blank);
+  const [limit, setLimit] = useState(2);
+  const [effective, setEffective] = useState(0);
+  const [page, setPage] = useState(0);
   const [data, render] = useState<Workspace>({ jobs: [], projects: [] });
   const current = useRef(data);
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [running, setRunning] = useState(false);
   const paused = useRef(true);
-  const cancel = useRef("");
+  const cancel = useRef(new Set<string>());
   const [pausing, setPausing] = useState(false);
   const [certs, setCerts] = useState<Choice[]>([]);
   const [profiles, setProfiles] = useState<Choice[]>([]);
-  const [step, setStep] = useState("");
+  const [step, setStep] = useState<Record<string, string>>({});
   const [revision, refresh] = useState(0);
   const [info, show] = useState<Analysis | null>(null);
   const [source, setSource] = useState("");
@@ -149,7 +153,8 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
       .catch((e) => notifyError(String(e)));
     const events = [
       onTauriEvent<TaskSnapshot>("task-state", (s) => {
-        if (current.current.jobs.some((j) => j.id === s.task_id)) setStep(s.current_step);
+        if (current.current.jobs.some((j) => j.id === s.task_id))
+          setStep((v) => (v[s.task_id] === s.current_step ? v : { ...v, [s.task_id]: s.current_step }));
         if (s.status !== "running") refresh((x) => x + 1);
       }),
       onTauriEvent("history-write-error", () => notifyError("任务记录写入失败")),
@@ -174,10 +179,6 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
       mounted = false;
     };
   }, [active]);
-  const update = (patch: Partial<Channel>) => {
-    set({ ...c, ...patch });
-    show(null);
-  };
   async function action(fn: () => Promise<void>) {
     setBusy(true);
     try {
@@ -191,75 +192,118 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
   async function inspect(path: string, dir = false) {
     show(null);
     setSource(path);
-    const result = await analyze(path, dir || tab === 2 ? undefined : c.certificate, dir);
+    const result = await analyze(path, undefined, dir);
     show(result);
     return result;
   }
-  async function submit(add: boolean, retry?: Job) {
-    const config = retry?.config ?? c;
-    const result = retry ? await analyze(config.input, config.certificate) : await inspect(config.input);
-    const channel = validate(config, result);
-    const job = add ? await prepare(channel, result, retry?.id ?? null) : null;
-    const projects = retry ? current.current.projects : upsert(current.current.projects, channel);
-    await save((v) => ({ projects, jobs: job ? [...v.jobs, job] : v.jobs }));
-    if (!retry) set(channel);
-    notifySuccess(add ? t("已加入队列", "Queued") : t("渠道已保存", "Channel saved"));
+  async function submit(projects: Channel[], jobs: Job[], run: boolean) {
+    if (jobs.length + current.current.jobs.filter((j) => j.status === "queued").length > 200)
+      throw Error(t("等待队列最多 200 项，请先运行已有任务", "Run existing jobs first. Queue limit is 200."));
+    await save((v) => {
+      // 仅收起整批已完成的成功项，历史和磁盘报告继续保留。
+      const pending = new Set(
+        v.jobs.filter((j) => ["running", "queued"].includes(j.status)).map((j) => dirname(j.output)),
+      );
+      const keep = v.jobs.filter((j, i) => i < 200 || j.status !== "succeeded" || pending.has(dirname(j.output)));
+      return { projects, jobs: [...jobs, ...keep] };
+    });
+    setStep({});
+    setDetails((v) => Object.fromEntries(current.current.jobs.filter((j) => v[j.id]).map((j) => [j.id, v[j.id]])));
+    setPage(0);
+    if (run) void start(jobs);
   }
-  function mark(id: string, status: Job["status"]) {
-    return save((v) => ({ ...v, jobs: v.jobs.map((j) => (j.id === id ? { ...j, status } : j)) }));
+  async function retry(j: Job) {
+    const scan = await scanPackages([j.config.input]);
+    if (!scan.files.length) throw Error(scan.skipped.join(" · "));
+    const config = { ...j.config, directory: j.roots?.length ? j.config.directory : scan.directory };
+    const job = await prepare(config, scan.files[0], j.id);
+    await submit(current.current.projects, await allocate([job]), true);
   }
-  async function start() {
-    if (!paused.current || running) return;
+  async function finishReports(jobs: Job[]) {
+    for (const directory of new Set(jobs.map((j) => dirname(j.output)))) {
+      const rows = current.current.jobs.filter((j) => j.roots?.length && dirname(j.output) === directory);
+      if (rows.length && rows.every((j) => !["running", "queued"].includes(j.status))) {
+        try {
+          await reportBatch(rows);
+        } catch (e) {
+          notifyError(t("批次报告写入失败", "Cannot write report") + " · " + String(e));
+        }
+      }
+    }
+  }
+  async function start(jobs: Job[]) {
+    if (!paused.current || running || !jobs.length) return;
     paused.current = false;
     setRunning(true);
     setPausing(false);
     try {
-      while (!paused.current) {
-        await writes.current;
-        const job = current.current.jobs.find((j) => j.status === "queued");
-        if (!job || paused.current) break;
-        setStep("");
-        cancel.current = "";
-        await mark(job.id, "running");
-        let state: Job["status"];
-        try {
-          state = await execute(job, () => cancel.current === job.id);
-        } catch (e) {
-          state = "failed";
-          setDetails((v) => ({ ...v, [job.id]: String(e) }));
-        }
-        await mark(job.id, state);
-      }
+      const largest = Math.max(...jobs.map((j) => j.bytes));
+      const size = Math.min(jobs.length, limit, await invoke<number>("batch_limit", { largest }));
+      setEffective(size);
+      await pool(
+        jobs,
+        size,
+        async (job) => {
+          let claimed = false;
+          await save((v) => ({
+            ...v,
+            jobs: v.jobs.map((j) => {
+              if (j.id !== job.id || j.status !== "queued" || paused.current || cancel.current.has(j.id)) return j;
+              claimed = true;
+              return { ...j, status: "running" };
+            }),
+          }));
+          if (!claimed) return;
+          let status: Job["status"];
+          try {
+            const directory = dirname(job.output);
+            const roots = [
+              ...new Set(
+                current.current.jobs.filter((j) => dirname(j.output) === directory).flatMap((j) => j.roots),
+              ),
+            ];
+            status = await execute(job, () => cancel.current.has(job.id), roots);
+          } catch (e) {
+            status = "failed";
+            setDetails((v) => ({ ...v, [job.id]: String(e) }));
+          }
+          await save((v) => ({ ...v, jobs: v.jobs.map((j) => (j.id === job.id ? { ...j, status } : j)) }));
+          cancel.current.delete(job.id);
+        },
+        () => paused.current,
+      );
+      await writes.current;
+      await finishReports(jobs);
     } catch (e) {
       notifyError(String(e));
     } finally {
       paused.current = true;
       setRunning(false);
       setPausing(false);
+      setEffective(0);
     }
   }
   async function stop(j: Job) {
-    if (j.status === "queued") {
-      await save((v) => ({
-        ...v,
-        jobs: v.jobs.map((a) => (a.id === j.id && a.status === "queued" ? { ...a, status: "cancelled" } : a)),
-      }));
-      return;
+    cancel.current.add(j.id);
+    await save((v) => ({
+      ...v,
+      jobs: v.jobs.map((a) => (a.id === j.id && a.status === "queued" ? { ...a, status: "cancelled" } : a)),
+    }));
+    const status = current.current.jobs.find((a) => a.id === j.id)?.status;
+    if (status === "running") {
+      await api
+        .cancelProtect(j.id)
+        .catch(() =>
+          notifyError(t("已请求取消，请等待实际结果", "Cancellation requested. Check the final status.")),
+        );
+    } else {
+      cancel.current.delete(j.id);
+      if (!running && j.roots?.length) await finishReports([j]);
     }
-    cancel.current = j.id;
-    await api
-      .cancelProtect(j.id)
-      .catch(() =>
-        notifyError(t("已请求取消，请等待实际结果", "Cancellation requested. Check the final status.")),
-      );
   }
-  const count = data.jobs.filter((j) => j.status === "queued").length;
-  const fields = (key: "project" | "channel" | "prefixes" | "runtime_cert", label: string, placeholder = "") => (
-    <label className="grid gap-2">
-      {label}
-      <TextInput value={c[key]} placeholder={placeholder} onChange={(e) => update({ [key]: e.target.value })} />
-    </label>
-  );
+  const waiting = data.jobs.filter((j) => j.status === "queued");
+  const count = waiting.length;
+  const activeCount = data.jobs.filter((j) => j.status === "running").length;
   const state = {
     queued: t("等待", "Queued"),
     running: t("执行中", "Running"),
@@ -281,7 +325,7 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
           (label, i) => (
             <button
               key={label}
-              disabled={busy}
+              disabled={busy || importing}
               aria-pressed={i === tab}
               className="rounded-lg px-4 py-2 aria-pressed:bg-background aria-pressed:shadow-sm"
               onClick={() => {
@@ -294,222 +338,101 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
           ),
         )}
       </div>
-      {tab === 0 && (
-        <div className="grid items-start gap-5 lg:grid-cols-2">
-          <div className="min-w-0 space-y-4">
-            <fieldset disabled={!ready || busy} className={card}>
-              <label className="grid gap-2">
-                {t("已保存配置", "Saved channels")}
-                <SelectInput
-                  value={data.projects.indexOf(c)}
-                  onChange={(e) => {
-                    set(data.projects[Number(e.target.value)] ?? blank);
-                    show(null);
-                  }}
-                >
-                  <option value={-1}>{t("新建或编辑", "New or editing")}</option>
-                  {data.projects.map((p, i) => (
-                    <option key={i} value={i}>
-                      {p.project} / {p.channel}
-                    </option>
-                  ))}
-                </SelectInput>
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                {fields("project", t("项目", "Project"))}
-                {fields("channel", t("渠道", "Channel"))}
-              </div>
+      <div hidden={tab !== 0} className="space-y-5">
+        <div className={line}>
+          <label className={line}>
+            {t("并发上限", "Worker limit")}
+            <SelectInput
+              className="w-20"
+              value={limit}
+              disabled={running || importing}
+              onChange={(e) => setLimit(Number(e.target.value))}
+            >
+              {[1, 2, 3, 4].map((n) => (
+                <option key={n}>{n}</option>
+              ))}
+            </SelectInput>
+          </label>
+          <span className="text-xs text-muted-foreground">
+            {t("按 CPU、可用内存和包体大小自动下调", "Reduced automatically for CPU, memory and package size")}
+          </span>
+        </div>
+        <ChannelImport
+          active={active && tab === 0}
+          disabled={!ready || busy || running}
+          en={en}
+          limit={limit}
+          projects={data.projects}
+          certs={certs}
+          profiles={profiles}
+          onBusy={setImporting}
+          submit={submit}
+        />
+        <section className={card}>
+          <div className={line}>
+            <strong className="mr-auto">
+              {t("加固队列", "Queue")} · {count} {t("等待", "waiting")}{" "}
+              {running && " · " + activeCount + " / " + effective + " " + t("运行中", "active")}
+            </strong>
+            <AppButton
+              size="sm"
+              disabled={!ready || busy || importing || pausing || (!running && !count)}
+              onClick={() => {
+                if (running) {
+                  paused.current = true;
+                  setPausing(true);
+                } else void start(waiting);
+              }}
+            >
+              {running ? t("完成在跑任务后暂停", "Pause after active jobs") : t("运行队列", "Run queue")}
+            </AppButton>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "完成后在批次目录生成 HTML 和 JSON 报告。中断项请核对产物后再重试。",
+              "HTML and JSON reports are saved in each batch folder. Review interrupted outputs before retrying.",
+            )}
+          </p>
+          <Pager page={page} total={data.jobs.length} change={setPage} />
+          {data.jobs.slice(page * 20, page * 20 + 20).map((j) => (
+            <div key={j.id} className="space-y-2 border-t pt-3">
               <div className={line}>
-                <AppButton
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    void action(async () => {
-                      const input = await openFileDialog("APK / AAB", ["apk", "aab"]);
-                      if (input)
-                        update({
-                          input,
-                          project: c.project || fileStem(input),
-                          directory: c.directory || dirname(input),
-                          local_bundle: false,
-                          delivery: false,
-                          byos: "",
-                        });
-                    })
-                  }
-                >
-                  {t("选择应用", "Choose app")}
-                </AppButton>
-                <span className="break-all" title={c.input}>
-                  {basename(c.input) || "APK / AAB"}
+                <strong className="mr-auto break-all">
+                  {j.config.project} / {j.config.channel}
+                </strong>
+                <span className={j.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
+                  {state[j.status]}
                 </span>
               </div>
-              <div className={line}>
-                <AppButton
-                  size="sm"
-                  variant="secondary"
-                  onClick={() =>
-                    void action(async () => {
-                      const directory = await openDirectoryDialog(c.directory);
-                      if (directory) update({ directory });
-                    })
-                  }
-                >
-                  {t("输出目录", "Output folder")}
-                </AppButton>
-                <small className="break-all">{c.directory}</small>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="grid gap-2">
-                  {t("签名证书", "Certificate")}
-                  <SelectInput value={c.certificate} onChange={(e) => update({ certificate: e.target.value })}>
-                    <option value="">{t("请选择", "Select")}</option>
-                    {certs.map((p) => (
-                      <option value={p.id} key={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </label>
-                <label className="grid gap-2">
-                  {t("保护档位", "Profile")}
-                  <SelectInput
-                    value={c.profile}
-                    onChange={(e) => update({ profile: e.target.value as Channel["profile"] })}
-                  >
-                    {["compat", "balanced", "strict"].map((p) => (
-                      <option key={p}>{p}</option>
-                    ))}
-                  </SelectInput>
-                </label>
-              </div>
-              {fields("prefixes", t("方法范围（可选）", "Method prefixes (optional)"), "Lcom/example/")}
-              {bundle(c.input) ? (
-                <>
-                  <label className={line}>
-                    <input
-                      type="checkbox"
-                      checked={c.local_bundle}
-                      onChange={(e) => update({ local_bundle: e.target.checked })}
-                    />
-                    {t("仅本地测试，绑定上传证书", "Local testing with upload certificate")}
-                  </label>
-                  {!c.local_bundle && fields("runtime_cert", t("分发签名 SHA-256", "Distribution SHA-256"))}
-                  <label className={line}>
-                    <input
-                      type="checkbox"
-                      checked={c.delivery}
-                      onChange={(e) => update({ delivery: e.target.checked })}
-                    />
-                    Play Delivery
-                  </label>
-                </>
-              ) : (
-                <label className="grid gap-2">
-                  BYOS
-                  <SelectInput value={c.byos} onChange={(e) => update({ byos: e.target.value })}>
-                    <option value="">{t("离线", "Offline")}</option>
-                    {profiles.map((p) => (
-                      <option value={p.id} key={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </SelectInput>
-                </label>
-              )}
-              <div className={line}>
-                <AppButton
-                  size="sm"
-                  variant="secondary"
-                  disabled={!c.input}
-                  onClick={() =>
-                    void action(async () => {
-                      await inspect(c.input);
-                    })
-                  }
-                >
-                  {t("预检", "Check")}
-                </AppButton>
-                {[false, true].map((add) => (
-                  <AppButton
-                    key={String(add)}
-                    size="sm"
-                    disabled={!c.input || !c.certificate}
-                    variant={add ? "primary" : "secondary"}
-                    onClick={() => void action(() => submit(add))}
-                  >
-                    {add ? t("保存并入队", "Save & queue") : t("保存渠道", "Save")}
-                  </AppButton>
-                ))}
-              </div>
-              {busy && <p role="status">{t("正在处理…", "Working…")}</p>}
-            </fieldset>
-            {info && <Inspection info={info} en={en} />}
-          </div>
-          <section className={card}>
-            <div className={line}>
-              <strong className="mr-auto">{t("批量加固", "Batch")}</strong>
-              <AppButton
-                size="sm"
-                disabled={!ready || pausing || (!running && !count)}
-                onClick={() => {
-                  if (running) {
-                    paused.current = true;
-                    setPausing(true);
-                  } else void start();
-                }}
-              >
-                {running ? t("完成当前项后暂停", "Pause after current") : t("运行队列", "Run queue")}
-              </AppButton>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "逐个处理，重启后需手动继续。中断项请先核对产物，再重试。",
-                "Sequential runs. Resume manually after restart. Check interrupted outputs before retry.",
-              )}
-            </p>
-            {!data.jobs.length && (
-              <p className="rounded-xl border border-dashed p-6 text-center text-muted-foreground">
-                {t("选择应用和证书，保存到队列", "Choose an app and certificate to queue a run")}
+              <p className="break-all text-xs text-muted-foreground" title={j.output}>
+                {basename(j.output)}
               </p>
-            )}
-            {data.jobs.map((j) => (
-              <div key={j.id} className="space-y-2 border-t pt-3">
-                <div className={line}>
-                  <strong className="mr-auto break-all">
-                    {j.config.project} / {j.config.channel}
-                  </strong>
-                  <span className={j.status === "failed" ? "text-destructive" : "text-muted-foreground"}>
-                    {state[j.status]}
-                  </span>
-                </div>
-                <p className="break-all text-xs text-muted-foreground" title={j.output}>
-                  {basename(j.output)}
+              {j.status === "running" && (
+                <p role="status" className="text-xs text-primary">
+                  {step[j.id] || t("复核输入与证书", "Checking input and certificate")}
                 </p>
-                {j.status === "running" && (
-                  <p role="status" className="text-xs text-primary">
-                    {step || t("复核输入与证书", "Checking input and certificate")}
-                  </p>
-                )}
-                {details[j.id] && <p className="break-all text-xs text-destructive">{details[j.id]}</p>}
-                {["queued", "running"].includes(j.status) ? (
-                  <button onClick={() => void stop(j).catch((e) => notifyError(String(e)))}>
-                    {t("取消", "Cancel")}
-                  </button>
-                ) : j.status === "succeeded" ? (
-                  <button onClick={() => void api.showInFolder(j.output).catch((e) => notifyError(String(e)))}>
-                    {t("定位产物", "Reveal")}
-                  </button>
-                ) : (
-                  <button disabled={busy || !ready} onClick={() => void action(() => submit(true, j))}>
-                    {t("重新预检并重试", "Recheck & retry")}
-                  </button>
-                )}
-              </div>
-            ))}
-          </section>
-        </div>
-      )}
+              )}
+              {details[j.id] && <p className="break-all text-xs text-destructive">{details[j.id]}</p>}
+              {["queued", "running"].includes(j.status) ? (
+                <button onClick={() => void stop(j).catch((e) => notifyError(String(e)))}>
+                  {t("取消", "Cancel")}
+                </button>
+              ) : j.status === "succeeded" ? (
+                <button onClick={() => void api.showInFolder(j.output).catch((e) => notifyError(String(e)))}>
+                  {t("定位产物", "Reveal")}
+                </button>
+              ) : (
+                <button
+                  disabled={busy || importing || !ready || running}
+                  onClick={() => void action(() => retry(j))}
+                >
+                  {t("重新预检并重试", "Recheck & retry")}
+                </button>
+              )}
+            </div>
+          ))}
+        </section>
+      </div>
       {tab === 1 && <WorkspaceHistory en={en} revision={revision} />}
       {tab === 2 && (
         <>
@@ -517,7 +440,7 @@ export function WorkspacePage({ active, locale }: { active: boolean; locale: Loc
             {[false, true].map((dir) => (
               <AppButton
                 key={String(dir)}
-                disabled={busy}
+                disabled={busy || importing}
                 size="sm"
                 onClick={() =>
                   void action(async () => {

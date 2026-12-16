@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { api, defaultRuntimeUi, type ApkCheckResult } from "./tauri";
-import { joinPath, fileStem } from "./path";
+import { joinPath, basename, dirname } from "./path";
 
 export const blank = {
   project: "",
@@ -26,6 +26,8 @@ export type Job = {
   credential: string;
   status: State;
   parent: string | null;
+  roots: string[];
+  bytes: number;
 };
 export type Workspace = { projects: Channel[]; jobs: Job[] };
 type Library = {
@@ -57,10 +59,17 @@ export type Analysis = {
 };
 export const bundle = (path: string) => /\.aab$/i.test(path);
 export function recover(data: Workspace): Workspace {
-  return { ...data, jobs: data.jobs.map((j) => (j.status === "running" ? { ...j, status: "interrupted" } : j)) };
+  return {
+    ...data,
+    jobs: data.jobs.map((j) =>
+      j.status === "running" || (j.status === "queued" && !j.roots?.length) ? { ...j, status: "interrupted" } : j,
+    ),
+  };
 }
 export function upsert(projects: Channel[], c: Channel) {
-  const match = projects.find((p) => p.project === c.project && p.channel === c.channel);
+  const match = projects.find(
+    (p) => p.project === c.project && p.channel === c.channel && bundle(p.input) === bundle(c.input),
+  );
   if (match && match.identity !== c.identity) throw Error("包名与已保存渠道不同，请新建渠道");
   return [c, ...projects.filter((p) => p !== match)];
 }
@@ -103,27 +112,84 @@ export function validate(c: Channel, info: Analysis) {
     throw Error("请填写最终签名证书 SHA-256 或明确选择本地测试");
   return { ...c, project: c.project.trim(), channel: c.channel.trim(), identity: info.identity };
 }
-export async function prepare(c: Channel, info: Analysis, parent: string | null): Promise<Job> {
+export type Package = {
+  root: string;
+  input: string;
+  channel: string;
+  bytes: number;
+  digest: string;
+  filename: string;
+};
+export type Scan = { files: Package[]; skipped: string[]; roots: string[]; directory: string; limit: number };
+export const scanPackages = (paths: string[], recursive = true) =>
+  invoke<Scan>("scan_batch", { paths, recursive });
+
+export async function pool<T>(
+  items: readonly T[],
+  limit: number,
+  work: (item: T, index: number) => Promise<void>,
+  stop = () => false,
+) {
+  let index = 0;
+  const size = Math.min(items.length, 4, Math.max(1, Math.floor(limit) || 1));
+  async function worker() {
+    while (!stop() && index < items.length) {
+      const i = index++;
+      await work(items[i], i);
+    }
+  }
+  const results = await Promise.allSettled(Array.from({ length: size }, worker));
+  for (const result of results) if (result.status === "rejected") throw result.reason;
+}
+export async function prepare(c: Channel, file: Package, parent: string | null): Promise<Job> {
+  if (!c.certificate || !c.project.trim() || !c.channel.trim()) throw Error("请确认项目、渠道和签名证书");
+  const info = await analyze(c.input, c.certificate);
   const config = validate(c, info);
-  const credential = await stamp(c);
-  const id = crypto.randomUUID();
-  const output = joinPath(
-    c.directory,
-    fileStem(c.input).slice(0, 60) + "-" + id + (bundle(c.input) ? ".aab" : ".apk"),
-  );
-  return { id, config, output, digest: info.artifact.sha256!, credential, status: "queued", parent };
+  if (info.artifact.sha256 !== file.digest || c.input !== file.input) throw Error("原包已改变，请重新导入");
+  const credential = await stamp(config);
+  return {
+    id: "batch-" + crypto.randomUUID(),
+    config,
+    output: file.filename,
+    roots: [file.root],
+    bytes: file.bytes,
+    digest: file.digest,
+    credential,
+    status: "queued",
+    parent,
+  };
+}
+export async function allocate(jobs: Job[]) {
+  const directory = await invoke<string>("allocate_batch", {
+    roots: [...new Set(jobs.flatMap((j) => j.roots))],
+    directory: jobs[0].config.directory,
+    bytes: jobs.reduce((n, j) => n + j.bytes, 0),
+  });
+  return jobs.map((j) => ({ ...j, output: joinPath(directory, j.output) }));
+}
+export async function reportBatch(jobs: Job[]) {
+  const directory = dirname(jobs[0].output);
+  const rows = jobs.map((j) => ({
+    project: j.config.project,
+    channel: j.config.channel,
+    input: basename(j.config.input),
+    output: basename(j.output),
+    status: j.status,
+  }));
+  return invoke("batch_report", { roots: [...new Set(jobs.flatMap((j) => j.roots))], directory, rows });
 }
 export function verifySnapshot(job: Job, info: Analysis, credential: string, exists: boolean) {
   validate(job.config, info);
   if (info.artifact.sha256 !== job.digest || credential !== job.credential || exists)
     throw Error("输入、证书或授权已变化，或输出已存在，请重新入队");
 }
-export async function execute(job: Job, cancelled: () => boolean) {
+export async function execute(job: Job, cancelled: () => boolean, roots: string[]) {
   const { config: c, id, output } = job;
   const [info, key, exists] = await Promise.all([
     analyze(c.input, c.certificate),
     stamp(c),
     api.checkFileExists(output),
+    invoke("check_batch_output", { roots, output }),
   ]);
   verifySnapshot(job, info, key, exists);
   if (cancelled()) return "cancelled" as const;

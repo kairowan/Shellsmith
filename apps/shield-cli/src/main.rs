@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 
 mod args;
+mod batch;
 mod cli_json;
 mod commands;
 mod config;
@@ -31,6 +32,7 @@ fn execute(cli: Cli) -> Result<()> {
     let config = CliConfig::load(cli.config.as_deref())?;
 
     match cli.command {
+        Commands::Batch(args) => batch::run(args, cli.config.as_deref())?,
         Commands::InspectArtifact { path } => {
             println!("{}", shield_core::artifact_inspect::inspect(&path)?)
         }
