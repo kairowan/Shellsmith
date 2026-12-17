@@ -48,19 +48,14 @@ fn is_directory_name(name: &str) -> bool {
 fn build_file_options<R: Read + ?Sized>(
     file: &zip::read::ZipFile<'_, R>,
     name: &str,
-    rebuilt: bool,
     native_packaging: NativeLibraryPackaging,
 ) -> Result<SimpleFileOptions> {
-    // 仅处理新构建的主 DEX。压缩收益不足一成且增量不超过 2 MiB 时，避免每次冷启再解压。
-    let saving = file.size().saturating_sub(file.compressed_size());
-    let direct_dex = rebuilt && name == "classes.dex" && saving <= (file.size() / 10).min(2 << 20);
-    let compression = if direct_dex
-        || (native_packaging == NativeLibraryPackaging::Store && is_native_library(name))
-    {
-        CompressionMethod::Stored
-    } else {
-        file.compression()
-    };
+    let compression =
+        if native_packaging == NativeLibraryPackaging::Store && is_native_library(name) {
+            CompressionMethod::Stored
+        } else {
+            file.compression()
+        };
     let mut options = SimpleFileOptions::default()
         .compression_method(compression)
         .last_modified_time(
@@ -260,7 +255,7 @@ fn rewrite_aligned(
             let mut file = zip
                 .by_index(i)
                 .with_context(|| format!("读取 ZIP 条目失败: index={i}"))?;
-            let options = build_file_options(&file, &name, original.is_some(), native_packaging)?;
+            let options = build_file_options(&file, &name, native_packaging)?;
 
             if file.is_dir() || is_directory_name(&name) {
                 writer
@@ -337,53 +332,38 @@ mod tests {
     }
 
     #[test]
-    fn 仅新构建且压缩收益低的主文件改为直接存储() {
+    fn 合并资源与对齐写入时保留主次文件原有压缩方式() {
         let dir = tempdir().unwrap();
         let original = dir.path().join("original.apk");
         let output = dir.path().join("out.apk");
         make_sample_apk(&original);
-        for (payload, expected) in [
-            (vec![0u8; 4096], CompressionMethod::Deflated),
-            ((0..=255).collect::<Vec<u8>>(), CompressionMethod::Stored),
-        ] {
-            let mut zip = ZipWriter::new(fs::File::create(&output).unwrap());
-            for name in ["classes.dex", "classes2.dex"] {
-                zip.start_file(
-                    name,
-                    SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
-                )
-                .unwrap();
-                zip.write_all(&payload).unwrap();
-            }
-            drop(zip.finish().unwrap());
-            align_apk(&output).unwrap();
-            assert_eq!(
-                ZipArchive::new(fs::File::open(&output).unwrap())
-                    .unwrap()
-                    .by_name("classes.dex")
-                    .unwrap()
-                    .compression(),
-                CompressionMethod::Deflated
-            );
-            align_with_resources(
-                &output,
-                &output,
-                NativeLibraryPackaging::Preserve,
-                Some(&original),
+        let mut zip = ZipWriter::new(fs::File::create(&output).unwrap());
+        let methods = [
+            ("classes.dex", CompressionMethod::Deflated),
+            ("classes2.dex", CompressionMethod::Stored),
+        ];
+        for (name, method) in methods {
+            zip.start_file(
+                name,
+                SimpleFileOptions::default().compression_method(method),
             )
             .unwrap();
-            let mut result = ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
-            assert_eq!(
-                result.by_name("classes.dex").unwrap().compression(),
-                expected
-            );
-            assert_eq!(
-                result.by_name("classes2.dex").unwrap().compression(),
-                CompressionMethod::Deflated
-            );
-            assert!(result.by_name("res/raw/payload.bin").is_ok());
-            assert!(verify_apk_alignment(&output).unwrap().is_empty());
+            zip.write_all(&(0..=255).collect::<Vec<u8>>()).unwrap();
         }
+        drop(zip.finish().unwrap());
+        align_with_resources(
+            &output,
+            &output,
+            NativeLibraryPackaging::Preserve,
+            Some(&original),
+        )
+        .unwrap();
+        let mut result = ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
+        for (name, method) in methods {
+            assert_eq!(result.by_name(name).unwrap().compression(), method);
+        }
+        assert!(result.by_name("res/raw/payload.bin").is_ok());
+        assert!(verify_apk_alignment(&output).unwrap().is_empty());
     }
 
     fn make_sample_apk(path: &Path) {

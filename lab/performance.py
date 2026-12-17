@@ -43,8 +43,6 @@ def variants():
     ms = round(1000 * (time.monotonic() - start))
     # 两组都用相同工具重写、对齐，避免把不同压缩器和时间戳的差异计入结果。
     with zipfile.ZipFile(unsigned) as src:
-        if src.getinfo("classes.dex").compress_type != zipfile.ZIP_STORED:
-            raise ValueError("样本未命中直接存储策略")
         for stem, method in (("stored", zipfile.ZIP_STORED), ("deflated", zipfile.ZIP_DEFLATED)):
             other = DATA / (stem + "-raw.apk")
             with zipfile.ZipFile(other, "w") as dst:
