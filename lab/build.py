@@ -121,8 +121,10 @@ def build(row, dest, result):
             "--profile", "compat", "--json", timeout=600, env=isolated)
         result["protect_ms"] = round(1000 * (time.monotonic() - started))
         result["stage"] = "产物验证"
+        started = time.monotonic()
         if sign(unsigned, final) != test_cert:
             raise ValueError("对照签名不一致")
+        result["sign_verify_ms"] = round(1000 * (time.monotonic() - started))
     # apksigner 的警告可能先写入标准输出，CLI 在最后一行返回检查结果。
     output = run(CLI, "check-apk", final, "--apksigner", SIGNER, env=isolated)
     status = json.loads(output.strip().rpartition("\n")[2])

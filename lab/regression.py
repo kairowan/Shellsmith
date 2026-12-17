@@ -12,8 +12,10 @@ import zipfile
 
 MANIFEST = Path(__file__).with_name("samples.json")
 VARIANTS = ("original", "baseline", "protected")
-MEASUREMENTS = {"protect_ms", "output_bytes"} | {
-    f"{v}_{metric}" for v in VARIANTS for metric in ("cold_ms", "pss_kb", "list_changed", "graphics_retry")
+TIMINGS = {"first_ms": "首启 ms", "hot_ms": "热启 ms", "cold_ms": "二次冷启 ms", "pss_kb": "PSS KiB"}
+CASE_METRICS = (*TIMINGS, "list_changed", "graphics_retry")
+MEASUREMENTS = {"protect_ms", "sign_verify_ms", "output_bytes"} | {
+    f"{v}_{metric}" for v in VARIANTS for metric in CASE_METRICS
 }
 SCENARIOS = {
     "com.darkempire78.opencalculator": "2+3=5",
@@ -98,9 +100,7 @@ def run_shard(info, name, apps):
         else:
             status = PASS
             results.append(result)
-        performance = {}
-        if "protect_ms" in result:
-            performance["protect_ms"] = result["protect_ms"]
+        performance = {k: result[k] for k in ("protect_ms", "sign_verify_ms") if k in result}
         if status == PASS:
             performance["output_bytes"] = result["size"]
         records[pkg] = dict(sha256=app["file"]["sha256"], build=status, reasons=reasons, performance=performance)
@@ -112,7 +112,7 @@ def run_shard(info, name, apps):
         if status == PASS and pkg in SCENARIOS and case.get("business") != SCENARIOS[pkg]:
             status = "场景断言"
         records[pkg][variant] = status
-        for metric in ("cold_ms", "pss_kb", "list_changed", "graphics_retry"):
+        for metric in CASE_METRICS:
             if metric in case:
                 records[pkg]["performance"][f"{variant}_{metric}"] = case[metric]
         if case.get("reason"):
@@ -150,6 +150,14 @@ def source_verdict(pkg, row):
     return "失败"
 
 
+def diagnostic_text(reasons, perf):
+    labels = {"build": "构建", "original": "原包", "baseline": "仅重签", "protected": "加固包"}
+    items = [labels[k] + " " + v for k, v in reasons.items() if k in labels and v in REASONS]
+    if any(perf.get(v + "_graphics_retry") for v in VARIANTS):
+        items.append("图形环境重试")
+    return "、".join(items)
+
+
 def source_compat():
     apps = {app["package"]: app for app in samples(1000)}
     records = run_shard(None, "35-source", [apps[pkg] for pkg in COMPAT])
@@ -158,18 +166,16 @@ def source_compat():
         from device import graphics_backend
         print("## 源码定向回归 · API 35 ·", os.environ["GITHUB_SHA"], file=out)
         print("首选软件渲染后端", graphics_backend(35), "，切换后端的样本不用于性能对比。", file=out)
-        print("|包名|构建|原包|仅重签|加固包|诊断|定向结论|加固 ms|二次冷启 ms（原包 / 重签 / 加固）|PSS KB（同序）|\n|---|---|---|---|---|---|---|---|---|---|", file=out)
+        print("|包名|构建|原包|仅重签|加固包|诊断|定向结论|加固 ms|首启 ms（原包 / 重签 / 加固）|热启 ms|二次冷启 ms|PSS KiB|\n|---|---|---|---|---|---|---|---|---|---|---|---|", file=out)
         for pkg in COMPAT:
             row = records.get(pkg, {})
             steps = [row.get(key, MISSING) for key in ("build", *VARIANTS)]
             verdict = source_verdict(pkg, row)
             ok &= verdict != "失败"
-            reasons = "、".join(r for r in row.get("reasons", {}).values() if r in REASONS)
             perf = row.get("performance", {})
-            if any(perf.get(v + "_graphics_retry") for v in VARIANTS):
-                reasons = "、".join(filter(None, (reasons, "图形环境重试")))
+            reasons = diagnostic_text(row.get("reasons", {}), perf)
             timings = [" / ".join(str(perf.get(f"{v}_{key}", "—")) for v in VARIANTS)
-                       for key in ("cold_ms", "pss_kb")]
+                       for key in TIMINGS]
             print("", pkg, *steps, reasons, verdict, perf.get("protect_ms", "—"), *timings, "", sep="|", file=out)
     if not ok:
         raise SystemExit("定向样本存在失败或缺项")
@@ -200,7 +206,7 @@ def read_part(path, info, name, apps):
                     or any(rec[v] not in STEPS for v in VARIANTS if v in rec)):
                 raise ValueError()
         return records
-    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         print(name, "分片缺失或校验失败")
         return {}
 
@@ -224,14 +230,23 @@ def performance_summary(rows):
         eligible = [r["performance"][api] for r in rows if r.get("category", {}).get(api) == PASS]
         paired = [p for p in eligible if not any(p.get(v + "_graphics_retry") for v in VARIANTS)]
         stats = {"graphics_excluded": len(eligible) - len(paired)}
-        for key in ("cold_ms", "pss_kb"):
-            a, b = "baseline_" + key, "protected_" + key
-            pairs = [(p[a], p[b]) for p in paired if p.get(a, 0) > 0 and p.get(b, 0) > 0]
-            deltas = sorted(y - x for x, y in pairs)
-            stats[key] = {"pairs": len(deltas), "missing": len(paired) - len(deltas)}
-            if deltas:
-                stats[key].update(median=statistics.median(deltas), p95=deltas[(95*len(deltas)-1)//100],
-                                  median_percent=round(statistics.median((y-x)*100/x for x, y in pairs), 2))
+        # 保留原先的重签对照字段。不同基线独立配对，缺测和重试不影响其他应用。
+        for key in TIMINGS:
+            for variant in ("baseline", "original"):
+                a, b = variant + "_" + key, "protected_" + key
+                pairs = [(p[a], p[b]) for p in paired if p.get(a, 0) > 0 and p.get(b, 0) > 0]
+                deltas = sorted(y - x for x, y in pairs)
+                field = key if variant == "baseline" else "vs_original_" + key
+                stats[field] = {"pairs": len(deltas), "missing": len(paired) - len(deltas)}
+                if deltas:
+                    stats[field].update(median=statistics.median(deltas), p95=deltas[(95*len(deltas)-1)//100],
+                                        median_percent=round(statistics.median((y-x)*100/x for x, y in pairs), 2))
+        built = [r["performance"][api] for r in rows if r["checks"].get(api, {}).get("build") == PASS]
+        for key in ("protect_ms", "sign_verify_ms"):
+            values = sorted(p[key] for p in built if p.get(key, 0) > 0)
+            if values:
+                stats[key] = dict(count=len(values), median=statistics.median(values),
+                                  p95=values[(95*len(values)-1)//100])
         stats["list_checked"] = sum(all(v + "_list_changed" in p for v in VARIANTS) for p in eligible)
         stats["list_changed"] = sum(all(p.get(v + "_list_changed") == 1 for v in VARIANTS) for p in eligible)
         summary[api] = stats
@@ -291,11 +306,16 @@ def render(report, folder):
     summary += "　API 35 分类 · " + "　".join(f"{k} {v}" for k, v in report["categories"].items())
     perf_summary = []
     for api, stats in report["performance_summary"].items():
-        for key, label in (("cold_ms", "冷启 ms"), ("pss_kb", "PSS KB")):
-            m = stats[key]
-            if m["pairs"]:
-                perf_summary.append(f"API {api} {label} · 配对 {m['pairs']}，缺测 {m['missing']}，"
-                                    f"加固减重签中位数 {m['median']}，P95 {m['p95']}，相对中位数 {m['median_percent']}%")
+        for key, label in (("protect_ms", "加固"), ("sign_verify_ms", "产物签名及验签")):
+            if key in stats:
+                m = stats[key]
+                perf_summary.append(f"API {api} {label} · {m['count']} 款，中位数 {m['median']} ms，P95 {m['p95']} ms")
+        for key, label in TIMINGS.items():
+            for prefix, control in (("", "重签"), ("vs_original_", "原包")):
+                m = stats[prefix + key]
+                if m["pairs"]:
+                    perf_summary.append(f"API {api} {label} · 配对 {m['pairs']}，缺测 {m['missing']}，"
+                                        f"加固减{control}中位数 {m['median']}，P95 {m['p95']}，相对中位数 {m['median_percent']}%")
         if stats["graphics_excluded"]:
             perf_summary.append(f"API {api} 图形环境重试 {stats['graphics_excluded']} 款，未计入性能对比")
         if stats["list_checked"]:
@@ -306,15 +326,13 @@ def render(report, folder):
     for row in sorted(report["results"], key=lambda r: r["status"] == PASS):
         for api, rec in row["checks"].items():
             reasons = row["diagnostics"].get(api, {})
-            labels = {"build": "构建", "original": "原包", "baseline": "仅重签", "protected": "加固包"}
-            detail = "，".join(labels[k] + " " + v for k, v in reasons.items())
             perf = row.get("performance", {}).get(api, {})
-            if any(perf.get(v + "_graphics_retry") for v in VARIANTS):
-                reasons = "、".join(filter(None, (reasons, "图形环境重试")))
+            detail = diagnostic_text(reasons, perf)
             timings = [" / ".join(str(perf.get(f"{v}_{key}", "—")) for v in VARIANTS)
-                       for key in ("cold_ms", "pss_kb")]
+                       for key in TIMINGS]
             fields = [row["status"], row["category"][api], row["package"], row["versionCode"], api, rec["build"],
-                      *(rec[v] for v in VARIANTS), row["scenario"], detail, perf.get("protect_ms", "—"), *timings]
+                      *(rec[v] for v in VARIANTS), row["scenario"], detail, perf.get("protect_ms", "—"),
+                      perf.get("sign_verify_ms", "—"), *timings]
             cells = "".join(f"<td>{html.escape(str(x))}</td>" for x in fields)
             body.append(f'<tr class="{"pass" if row["status"] == PASS else "fail"}">{cells}</tr>')
     page = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -329,9 +347,9 @@ small{{overflow-wrap:anywhere}}input:checked~table .pass{{display:none}}
 <p>{highlights}</p>
 <p>按包名计数，所有计划系统和对照组都通过才算通过。表中列出失败所在步骤。场景列为计划用例。有效对照仅统计 API 35 原包和仅重签均通过且有加固运行结果的应用。</p>
 <p>每组检查安装、首启、可见界面、指定场景、回前台和二次冷启。原包或仅重签失败时，不能直接判定加固引入了问题。</p>
-<p>性能列按原包、仅重签、加固包排列，取二次冷启单次读数。破折号表示未采集，耗时不计入通过条件。</p>
+<p>启动和主进程 PSS 按原包、仅重签、加固包排列。热启只统计系统确认的 HOT，PSS 取二次冷启后的单次读数。破折号表示未采集，耗时不计入通过条件。</p>
 <input id="filter" type="checkbox"><label for="filter">只看失败和未完成</label>
-<table><thead><tr><th>应用结论<th>分组诊断<th>包名<th>versionCode<th>API<th>构建<th>原包<th>仅重签<th>加固包<th>场景<th>诊断<th>加固 ms<th>冷启 ms<th>PSS KB
+<table><thead><tr><th>应用结论<th>分组诊断<th>包名<th>versionCode<th>API<th>构建<th>原包<th>仅重签<th>加固包<th>场景<th>诊断<th>加固 ms<th>签名及验签 ms<th>首启 ms<th>热启 ms<th>二次冷启 ms<th>PSS KiB
 </thead><tbody>{''.join(body)}</tbody></table></html>"""
     (folder / f"Shellsmith-lab-{tag}.html").write_text(page)
     (folder / f"Shellsmith-lab-{tag}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2))

@@ -473,6 +473,9 @@ pub(crate) struct ProtectArgs {
     /// 最终分发签名证书 SHA-256；省略时绑定输入 APK 证书。
     #[arg(long)]
     pub runtime_cert_sha256: Option<String>,
+    /// 要求输入 APK 的证书与自动签名所用证书一致。
+    #[arg(long, conflicts_with = "runtime_cert_sha256")]
+    pub expected_output_cert_sha256: Option<String>,
     #[command(flatten)]
     pub runtime_ui: RuntimeUiArgs,
     /// 明确排除不需要且不受支持的 ABI（逗号分隔），仅对本次任务有效。
@@ -687,6 +690,23 @@ mod ios_config_tests {
 #[cfg(test)]
 mod byos_tests {
     use super::*;
+
+    #[test]
+    fn 批处理输入证书核对不能被分发证书覆盖() {
+        let cert = "AB".repeat(32);
+        let args = [
+            "shield",
+            "protect",
+            "--expected-output-cert-sha256",
+            cert.as_str(),
+        ];
+        assert!(Cli::try_parse_from(args).is_ok());
+        assert!(Cli::try_parse_from(
+            args.into_iter()
+                .chain(["--runtime-cert-sha256", cert.as_str()])
+        )
+        .is_err());
+    }
 
     #[test]
     fn byos_arguments_are_paired_and_secrets_are_not_persisted() {

@@ -54,7 +54,7 @@ pub(crate) fn run_protect(args: ResolvedProtectArgs) -> Result<()> {
         apktool_path: args.apktool,
         resources_path: args.resources,
         apksigner_path: args.apksigner,
-        expected_output_cert_fingerprint: None,
+        expected_output_cert_fingerprint: args.expected_output_cert_sha256,
         runtime_cert_fingerprint: args.runtime_cert_sha256,
         environment_policy: match args.environment_policy {
             EnvironmentPolicyArg::Compatible => EnvironmentPolicy::Compatible,

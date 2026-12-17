@@ -58,6 +58,44 @@ class ReleaseRegression(unittest.TestCase):
             self.write("35-0")
             self.assertFalse(self.report()["all_passed"])
 
+    def test_重试伴随失败原因仍能导出且保留诊断(self):
+        self.record.update(protected="首启", reasons={"protected": "模拟器退出"},
+                           performance=dict(protected_graphics_retry=1, sign_verify_ms=91))
+        self.write("35-0")
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(self.root / "summary")):
+            lab.render(self.report(), self.root)
+        page = next(self.root.glob("*.html")).read_text()
+        self.assertIn("加固包 模拟器退出、图形环境重试", page)
+        self.assertIn("91 ms", page)
+        self.assertFalse(self.report()["all_passed"])
+
+    def test_原包与重签基线分别计算(self):
+        self.record["performance"] = dict(original_cold_ms=100, baseline_cold_ms=120,
+                                          protected_cold_ms=135, protect_ms=310)
+        self.write("35-0")
+        stats = self.report()["performance_summary"]["35"]
+        self.assertEqual(stats["vs_original_cold_ms"]["median_percent"], 35)
+        self.assertEqual(stats["cold_ms"]["median_percent"], 12.5)
+        self.assertEqual(stats["protect_ms"], dict(count=1, median=310, p95=310))
+
+    def test_冷启只统计同一主进程且兼容旧系统(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        with patch.object(device, "shell", side_effect=["81", "81", "81", "93"]), \
+                patch.object(device, "adb", return_value="TOTAL PSS: 123") as memory:
+            result = {}
+            device.cold_readings("test.app", "LaunchState: UNKNOWN (0)\nTotalTime: 44", result)
+            self.assertEqual(result, {})
+            device.cold_readings("test.app", "LaunchState: COLD\nTotalTime: 202", result)
+            memory.assert_called_once_with("shell", "dumpsys", "meminfo", "81", timeout=8)
+            self.assertEqual(result, dict(cold_ms=202, pss_kb=123))
+            result = {}
+            device.cold_readings("test.app", "TotalTime: 189", result)
+            self.assertEqual(result, dict(cold_ms=189))
+            self.assertEqual(device.startup_ms("LaunchState: HOT\nTotalTime: 19", "HOT"), 19)
+            for state in ("LaunchState: WARM", "LaunchState: COLD", ""):
+                self.assertIsNone(device.startup_ms(state + "\nTotalTime: 99", "HOT"))
+
     def test_分片覆盖完整且唯一(self):
         apps = lab.samples(1000)
         groups = lab.shards(apps)
@@ -316,7 +354,9 @@ class ReleaseRegression(unittest.TestCase):
         summary = self.root / "summary.md"
         with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="a" * 40, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)), \
                 patch.object(lab, "run_shard", return_value=rows):
+            rows[lab.COMPAT[0]]["performance"] = dict(protected_graphics_retry=1)
             lab.source_compat()
+            self.assertIn("图形环境重试", summary.read_text())
             del rows[lab.COMPAT[-1]]["protected"]
             with self.assertRaises(SystemExit):
                 lab.source_compat()

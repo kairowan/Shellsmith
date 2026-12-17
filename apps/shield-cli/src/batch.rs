@@ -119,25 +119,20 @@ impl Run<'_> {
             }
             run_stage(&mut c, "AAB 加固或签名失败")?;
         } else {
-            *stage = "签名证书检查";
-            let tmp = tempfile::tempdir()?;
-            let unsigned = if a.auto_sign {
-                let actual =
-                    shield_core::extract_apk_cert_fingerprint(&p.input, a.apksigner.as_deref())
-                        .context("原包证书检查失败")?;
-                ensure!(
-                    Some(shield_core::normalize_fingerprint(&actual)) == self.cert,
-                    "原包与签名证书不匹配"
-                );
-                tmp.path().join("unsigned.apk")
-            } else {
-                out.clone()
-            };
-            *stage = "APK 加固";
-            run_stage(
-                &mut self.command("protect", &p.input, &unsigned),
-                "APK 加固失败",
-            )?;
+            let tmp = a.auto_sign.then(tempfile::tempdir).transpose()?;
+            let unsigned = tmp
+                .as_ref()
+                .map(|dir| dir.path().join("unsigned.apk"))
+                .unwrap_or_else(|| out.clone());
+            let mut command = self.command("protect", &p.input, &unsigned);
+            if a.auto_sign {
+                // 由核心在一次验签内核对证书。加固子进程只能拿到指纹，不能读取签名密码。
+                command
+                    .arg("--expected-output-cert-sha256")
+                    .arg(self.cert.as_deref().context("缺少签名证书指纹")?);
+            }
+            *stage = "APK 加固与证书检查";
+            run_stage(&mut command, "APK 加固或证书检查失败")?;
             if a.auto_sign {
                 batch::verify_destination(&self.scan.roots, &out)?;
                 *stage = "APK 签名";

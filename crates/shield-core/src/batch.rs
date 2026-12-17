@@ -127,8 +127,8 @@ fn channel(path: &Path, root: &Path) -> String {
 fn already_protected(path: &Path, bundle: bool) -> Result<bool> {
     let mut zip = checked_archive(path)?;
     for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
-        let name = entry.name()?.into_owned();
+        let entry = zip.by_index_data(i)?;
+        let name = entry.name()?;
         let relative = if bundle {
             name.strip_prefix("base/").unwrap_or(&name)
         } else {
@@ -148,6 +148,7 @@ fn already_protected(path: &Path, bundle: bool) -> Result<bool> {
         {
             let size = entry.size();
             ensure!(size <= 512 * MIB, "主 DEX 超出批量检查上限");
+            let mut entry = zip.by_index(i)?;
             if apk_inspect::contains_valid_mshd_block(&mut entry, size)? {
                 return Ok(true);
             }

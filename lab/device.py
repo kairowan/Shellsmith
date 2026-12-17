@@ -375,6 +375,31 @@ def memory_pss_kb(memory):
     return None
 
 
+def startup_ms(launch, expected):
+    # 旧系统不返回 LaunchState，只有已强停或首次安装时可以推断冷启。
+    state = re.search(r"^LaunchState:[ \t]*(.*)$", launch, re.M)
+    if (state and state[1].strip() != expected) or (not state and expected != "COLD"):
+        return None
+    elapsed = re.search(r"^TotalTime:[ \t]*(\d{1,7})$", launch, re.M)
+    return (int(elapsed[1]) or None) if elapsed else None
+
+
+def cold_readings(pkg, launch, result):
+    ms = startup_ms(launch, "COLD")
+    if ms is None:
+        return
+    result["cold_ms"] = ms
+    try:
+        pid = shell("pidof", pkg)
+        if not pid.isdigit():
+            return
+        pss = memory_pss_kb(adb("shell", "dumpsys", "meminfo", pid, timeout=8))
+        if pss and shell("pidof", pkg) == pid:
+            result["pss_kb"] = pss
+    except (RuntimeError, OSError, subprocess.SubprocessError):
+        pass
+
+
 def test_one(path, expected, pkg, activity, result):
     if not PACKAGE.fullmatch(pkg) or (activity and not re.fullmatch(r"[a-zA-Z0-9_.$]+", activity)):
         raise ValueError("非法应用入口")
@@ -410,17 +435,11 @@ def test_one(path, expected, pkg, activity, result):
         foreground(pkg, handle_dialogs=True)
         result[step] = launch
         if step == "二次冷启":
-            # 性能观测缺失不改变业务用例的结果，只记录数字。
-            elapsed = re.search(r"^TotalTime:\s*(\d{1,7})$", launch, re.M)
-            if elapsed:
-                result["cold_ms"] = int(elapsed[1])
-            try:
-                memory = adb("shell", "dumpsys", "meminfo", pkg, timeout=8)
-                pss = memory_pss_kb(memory)
-                if pss is not None:
-                    result["pss_kb"] = pss
-            except (RuntimeError, OSError, subprocess.SubprocessError):
-                pass
+            cold_readings(pkg, launch, result)
+        else:
+            ms = startup_ms(launch, "COLD" if step == "首启" else "HOT")
+            if ms is not None:
+                result["first_ms" if step == "首启" else "hot_ms"] = ms
         if step == "首启":
             result["step"] = "界面检查"
             for _ in range(2):
