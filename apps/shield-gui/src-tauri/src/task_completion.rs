@@ -32,6 +32,7 @@ pub(crate) fn finish_task(
             .as_ref()
             .err()
             .and_then(|error| error.pvm2_failure.clone()),
+        result.as_ref().err().map(|e| e.diagnostic.code),
     )? {
         window
             .state::<crate::application_sharing::SharingState>()
