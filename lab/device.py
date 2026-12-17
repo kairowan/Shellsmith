@@ -31,13 +31,13 @@ def shell(*args):
 
 
 def offline(api):
-    # 在 API 35 上直接关闭无线电并检查实际默认网络。移动数据偏好不代表当前连接。
+    # 在 API 35 及以上直接关闭无线电并检查实际默认网络。移动数据偏好不代表当前连接。
     reason = "等待网络服务"
     for attempt in range(12):
         try:
             reason = "关闭 Wi-Fi"
             shell("svc", "wifi", "disable")
-            if api == 35:
+            if api >= 35:
                 reason = "开启飞行模式"
                 shell("cmd", "connectivity", "airplane-mode", "enable")
             else:
@@ -46,7 +46,7 @@ def offline(api):
             time.sleep(1)
             reason = "核对 Wi-Fi"
             if shell("settings", "get", "global", "wifi_on") == "0":
-                if api == 35:
+                if api >= 35:
                     reason = "核对飞行模式"
                     if shell("cmd", "connectivity", "airplane-mode") == "enabled":
                         reason = "核对默认网络"
@@ -78,11 +78,12 @@ def graphics_backend(api, fallback=False):
 
 
 @contextmanager
-def emulator(log, home, avd, api, variant, *, fallback=False):
+def emulator(log, home, avd, api, variant, *, fallback=False, page16k=False):
     reserve(2048 * MIB)
     env = dict(os.environ, ANDROID_AVD_HOME=str(home), ANDROID_SDK_ROOT=str(SDK))
+    image = "google_apis_ps16k" if page16k else "google_apis"
     subprocess.run(["avdmanager", "create", "avd", "-n", avd, "-p", home / avd,
-                    "-k", f"system-images;android-{api};google_apis;x86_64"],
+                    "-k", f"system-images;android-{api};{image};x86_64"],
                    input="no\n", text=True, check=True, env=env, timeout=90,
                    stdout=subprocess.DEVNULL)
     global PORT
@@ -146,7 +147,9 @@ def emulator(log, home, avd, api, variant, *, fallback=False):
 def window_nodes():
     for attempt in range(3):
         raw = adb("exec-out", "uiautomator", "dump", "/dev/tty")
-        if "null root node returned" not in raw or "</hierarchy>" in raw:
+        # 列表仍在滚动时系统可能尚未空闲。只重新取树，不再发送翻页或点击。
+        if "</hierarchy>" in raw or not any(message in raw.lower() for message in
+                                             ("null root node returned", "could not get idle state")):
             break
         if attempt < 2:
             print("界面树尚未就绪，重新读取", attempt+1, flush=True)
@@ -495,6 +498,7 @@ def check_device(api, meta):
     if meta.exists() and json.loads(meta.read_text()) != spec:
         raise RuntimeError("模拟器配置在测试期间发生改变")
     save(meta, spec)
+    return spec
 
 
 def test_case(row, variant):

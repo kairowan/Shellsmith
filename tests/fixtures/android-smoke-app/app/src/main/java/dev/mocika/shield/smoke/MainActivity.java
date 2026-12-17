@@ -20,6 +20,17 @@ public final class MainActivity extends Activity {
         Log.i("MocikaSmoke", "MOCIKA_SMOKE_ACTIVITY_OK");
         NativeProbe.verify(this);
         OpenFdProbe.verify(this);
+        if (BuildConfig.APPLICATION_ID.endsWith(".page16k") && android.os.Build.VERSION.SDK_INT >= 21) {
+            // 只在页大小专项中核对应用进程所见的页大小和覆盖升级前保存的数据。
+            long page = android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE);
+            android.content.SharedPreferences state = getSharedPreferences("page_test", MODE_PRIVATE);
+            int previous = state.getInt("version", 0);
+            if (!state.edit().putInt("version", BuildConfig.VERSION_CODE).commit()) {
+                throw new IllegalStateException("无法保存升级测试状态");
+            }
+            Log.i("MocikaSmoke", "MOCIKA_SMOKE_PAGE_" + page + "_" + previous
+                    + "_" + BuildConfig.VERSION_CODE + "_OK");
+        }
         Log.i("MocikaDexSeparation", DexSeparationReporter.snapshot());
         Log.i("MocikaKotlinSeparation", KotlinDexSeparationReporter.snapshot());
         boolean hasSecondaryDexFixture = hasSecondaryDexFixture();

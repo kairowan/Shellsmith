@@ -29,7 +29,7 @@ test -f "$ROOT/shield-stub/build/outputs/resources/resources.zip" || {
   exit 1
 }
 
-"$ROOT/shield-stub/gradlew" -p "$FIXTURE" :app:assembleRelease --no-daemon
+bash "$ROOT/scripts/ci-gradle.sh" "$ROOT/shield-stub/gradlew" -p "$FIXTURE" :app:assembleRelease --no-daemon
 cargo build --release -p shield-cli --manifest-path "$ROOT/Cargo.toml"
 
 BASE_UNSIGNED="$FIXTURE/app/build/outputs/apk/release/app-release-unsigned.apk"

@@ -37,9 +37,7 @@ def variants():
     cert = build.sign(apk, control)
     unsigned = DATA / "unsigned.apk"
     start = time.monotonic()
-    build.run(build.CLI, "protect", "-i", control, "-o", unsigned, "--resources", build.RES,
-              "--apktool", build.BUNDLE / "lib/apktool.jar", "--apksigner", build.SIGNER,
-              "--profile", "compat", "--json", timeout=600)
+    build.protect(control, unsigned)
     ms = round(1000 * (time.monotonic() - start))
     # 两组都用相同工具重写、对齐，避免把不同压缩器和时间戳的差异计入结果。
     with zipfile.ZipFile(unsigned) as src:

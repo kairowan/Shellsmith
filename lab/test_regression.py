@@ -326,6 +326,7 @@ class ReleaseRegression(unittest.TestCase):
         }
         with patch.object(device, "shell", side_effect=lambda *args: state[args]), patch("time.sleep"):
             device.offline(35)
+            device.offline(36)
             for command, value in [
                 (("dumpsys", "connectivity"), "Active default network: 101"),
                 (("dumpsys", "connectivity"), ""),
@@ -334,6 +335,65 @@ class ReleaseRegression(unittest.TestCase):
             ]:
                 with patch.dict(state, {command: value}), self.assertRaises(RuntimeError):
                     device.offline(35)
+
+    def test_列表等待空闲只重读界面并保留最终失败(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        busy = "ERROR: could not get idle state."
+        tree = '<?xml version="1.0"?><hierarchy><node package="example.apk" /></hierarchy>'
+        with patch.object(device, "adb", side_effect=[busy, tree]) as adb, patch("time.sleep"):
+            self.assertEqual(device.tree("example.apk"), [{"package": "example.apk"}])
+            self.assertEqual(adb.call_count, 2)
+        for raw, count in ((busy, 3), ("unexpected error", 1)):
+            with patch.object(device, "adb", return_value=raw) as adb, patch("time.sleep"):
+                with self.assertRaisesRegex(device.Observation, "界面树不可读"):
+                    device.window_nodes()
+                self.assertEqual(adb.call_count, count)
+
+    def test_专项拒绝错误页大小和丢失的升级数据(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import page_size as pages
+        pages.verify_device(dict(page="16384", abi="x86_64"))
+        for page in ("4096", "unknown"):
+            with self.assertRaises(RuntimeError):
+                pages.verify_device(dict(page=page, abi="x86_64"))
+        main = pages.MARKERS | {"PAGE_16384_1_2"}
+        remote = {"REMOTE_SERVICE"}
+        pages.verify_markers(main, remote, 1, 2)
+        for observed in (main - {"NATIVE"}, main - {"SECONDARY"}, main | {"PAGE_4096_1_2"},
+                         pages.MARKERS | {"PAGE_16384_0_2"}, pages.MARKERS | {"PAGE_4096_1_2"}):
+            with self.assertRaises(RuntimeError):
+                pages.verify_markers(observed, remote, 1, 2)
+        with self.assertRaises(RuntimeError):
+            pages.verify_markers(main, set(), 1, 2)
+
+    def test_专项拒绝压缩原生库或仅有一种对齐(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import page_size as pages
+        libs = [dict(name=f"lib/{abi}/{name}.so", abi=abi, elf_16k=True, zip_16k=True, abi_mismatch=False)
+                for abi in ("arm64-v8a", "x86_64") for name in ("libmocikasmoke", "libruntime")]
+        pages.verify_libraries(libs, True)
+        for changed in (dict(zip_16k=None), dict(zip_16k=False), dict(elf_16k=False), dict(abi_mismatch=True)):
+            with self.assertRaises(ValueError):
+                pages.verify_libraries([*libs[:-1], {**libs[-1], **changed}], True)
+        with self.assertRaises(ValueError):
+            pages.verify_libraries(libs[:-1], True)
+
+    def test_专项拒绝已有包且只清理本轮安装(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import page_size as pages
+        report = dict(cleaned=[], checks=[])
+        with patch.object(pages.device, "shell", return_value="package:" + pages.PACKAGE), \
+                patch.object(pages.device, "adb") as adb, self.assertRaises(RuntimeError):
+            pages.exercise("原包", ["a.apk"], report)
+        adb.assert_not_called()
+        with patch.object(pages.device, "shell", return_value=""), \
+                patch.object(pages.device, "adb", return_value="Success") as adb, \
+                patch.object(pages, "launch", side_effect=ValueError), self.assertRaises(ValueError):
+            pages.exercise("原包", ["a.apk"], report)
+        self.assertEqual(adb.call_args_list[0].args[:2], ("install", "-R"))
+        adb.assert_called_with("uninstall", pages.PACKAGE)
+        self.assertEqual(report["cleaned"], ["原包"])
 
     def test_崩溃只归属同一包(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):

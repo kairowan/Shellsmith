@@ -92,6 +92,12 @@ def inspect(apk, row):
                 flutter=any(n.endswith("/libflutter.so") for n in files))
 
 
+def protect(baseline, unsigned, *, env=None):
+    run(CLI, "protect", "--input", baseline, "--output", unsigned, "--resources", RES,
+        "--apktool", BUNDLE / "lib/apktool.jar", "--apksigner", SIGNER,
+        "--profile", "compat", "--json", timeout=600, env=env)
+
+
 def build(row, dest, result):
     result["stage"] = "下载"
     original = fetch(row)
@@ -116,9 +122,7 @@ def build(row, dest, result):
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         unsigned = Path(tmp) / "unsigned.apk"
         started = time.monotonic()
-        run(CLI, "protect", "--input", baseline, "--output", unsigned, "--resources", RES,
-            "--apktool", BUNDLE / "lib/apktool.jar", "--apksigner", SIGNER,
-            "--profile", "compat", "--json", timeout=600, env=isolated)
+        protect(baseline, unsigned, env=isolated)
         result["protect_ms"] = round(1000 * (time.monotonic() - started))
         result["stage"] = "产物验证"
         started = time.monotonic()

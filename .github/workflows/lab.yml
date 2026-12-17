@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试、source-perf 冷启动对照（分支源码不发布）
+        description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试、source-perf 冷启动对照、source-16k 内存页验证（分支源码不发布）
         required: true
         type: string
       packages:
@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   plan:
-    if: github.event_name != 'workflow_dispatch' || (inputs.tag != 'source' && inputs.tag != 'source-stress' && inputs.tag != 'source-perf')
+    if: github.event_name != 'workflow_dispatch' || (inputs.tag != 'source' && inputs.tag != 'source-stress' && inputs.tag != 'source-perf' && inputs.tag != 'source-16k')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
@@ -182,11 +182,15 @@ jobs:
           echo "LAB_BUNDLE=$RUNNER_TEMP/$bundle" >> "$GITHUB_ENV"
       - &emulator
         name: 安装隔离模拟器镜像
+        env:
+          PAGE_16K: ${{ inputs.tag == 'source-16k' }}
         if: inputs.tag != 'source-stress'
         run: |
           set -euo pipefail
           api=${SHARD%%-*}
-          image="system-images;android-$api;google_apis;x86_64"
+          flavor=google_apis
+          if [[ "$PAGE_16K" == true ]]; then flavor=google_apis_ps16k; fi
+          image="system-images;android-$api;$flavor;x86_64"
           # 每次重新创建设备节点时，都只授予当前运行用户访问权。
           printf 'KERNEL=="kvm", OWNER="%s", MODE="0600", OPTIONS+="static_node=kvm"\n' "$(id -un)" |
             sudo tee /etc/udev/rules.d/99-shellsmith-lab-kvm.rules > /dev/null
@@ -210,12 +214,16 @@ jobs:
           retention-days: 3
 
   source:
-    name: ${{ inputs.tag == 'source-stress' && '自有渠道应用压力验证' || inputs.tag == 'source-perf' && '冷启动与内存对照 · API 35' || '源码定向回归 · API 35' }}
-    if: github.event_name == 'workflow_dispatch' && (inputs.tag == 'source' || inputs.tag == 'source-stress' || inputs.tag == 'source-perf')
+    name: ${{ inputs.tag == 'source-16k' && format('16 KB 内存页 · API {0}', matrix.api) || inputs.tag == 'source-stress' && '自有渠道应用压力验证' || inputs.tag == 'source-perf' && '冷启动与内存对照 · API 35' || '源码定向回归 · API 35' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.tag == 'source' || inputs.tag == 'source-stress' || inputs.tag == 'source-perf' || inputs.tag == 'source-16k')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.tag == 'source-stress' && 180 || 70 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ${{ fromJSON(inputs.tag == 'source-16k' && '[35,36]' || '[35]') }}
     env:
-      SHARD: 35-source
+      SHARD: ${{ matrix.api }}-source
       ANDROID_NDK_VERSION: 29.0.14206865
       ANDROID_NDK_API19_VERSION: 25.2.9519653
     steps:
@@ -242,11 +250,31 @@ jobs:
       - name: 构建当前提交的运行时与 CLI
         run: bash lab/source-bundle.sh
       - name: 构建自有样本
-        if: inputs.tag == 'source-stress' || inputs.tag == 'source-perf'
+        if: inputs.tag == 'source-stress' || inputs.tag == 'source-perf' || inputs.tag == 'source-16k'
         run: |
           set -euo pipefail
           sdkmanager "cmake;3.22.1"
-          bash shield-stub/gradlew -p tests/fixtures/android-smoke-app :app:assembleRelease --no-daemon
+          if [[ "$PAGE_16K" == true ]]; then
+            for v in 1 2; do
+              bash scripts/ci-gradle.sh bash shield-stub/gradlew -p tests/fixtures/android-smoke-app :app:assembleRelease \
+                -PfixtureApplicationId=dev.mocika.shield.smoke.page16k -PfixtureVersionCode="$v" --no-daemon
+              bash tests/scripts/build-smoke-multidex.sh tests/fixtures/android-smoke-app/app/build/outputs/apk/release/app-release-unsigned.apk "$LAB_DATA/fixture-$v.apk" 19
+            done
+          else
+            bash scripts/ci-gradle.sh bash shield-stub/gradlew -p tests/fixtures/android-smoke-app :app:assembleRelease --no-daemon
+          fi
+        env:
+          PAGE_16K: ${{ inputs.tag == 'source-16k' }}
+      - name: 验证 16 KB 页大小、原生库、冷启动与同签名升级
+        if: inputs.tag == 'source-16k'
+        run: python3 lab/page_size.py
+      - uses: actions/upload-artifact@v7
+        if: always() && inputs.tag == 'source-16k' && env.LAB_DATA != ''
+        with:
+          name: lab-16k-api-${{ matrix.api }}-${{ github.run_attempt }}
+          path: ${{ env.LAB_DATA }}/page-size.json
+          if-no-files-found: error
+          retention-days: 30
       - name: 执行渠道压力测试
         if: inputs.tag == 'source-stress'
         run: LAB_DATA=$(mktemp -d) python3 lab/batch_stress.py

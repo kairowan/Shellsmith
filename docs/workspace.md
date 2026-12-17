@@ -32,15 +32,17 @@ shield batch --input ./release --output ./protected --recursive --project MyApp 
 
 ## 在 GitHub 验收开发分支
 
-在 Actions 的 Lab 工作流手动选择待验分支，关闭发布选项。以下两种模式都使用本次提交构建的工具，不写入 Release 或官网。将命令里的分支替换为实际名称。
+在 Actions 的 Lab 工作流手动选择待验分支，关闭发布选项。以下模式都使用本次提交构建的工具，不写入 Release 或官网。将命令里的分支替换为实际名称。
 
 ```sh
 gh workflow run lab.yml --ref feat/1.13-workflows -f tag=source-full -f publish=false
 gh workflow run lab.yml --ref feat/1.13-workflows -f tag=source-stress -f publish=false
+gh workflow run lab.yml --ref feat/1.13-workflows -f tag=source-16k -f publish=false
 ```
 
 - `source` 在 API 35 定向验证 16 款固定样本。仅此模式可在手动运行时填写 `packages`，按英文逗号分隔指定 1 至 16 个清单内的不同包名，例如 `com.kin.athena,com.jarsilio.android.pingoff`。留空沿用固定名单。指定复测只展示所选应用，不能替代全量报告。若模拟器进程异常退出，可在工作流中指定 lavapipe 或 swangle 复查。三组首选后端一致，单项重试切换图形环境会记录在报告中。
 - `source-full` 对固定千款清单做原包、仅重签和加固后三组离线对照。先核对分片是否完整，再看对照组均成功时加固包的独有失败。查看 Actions 汇总和报告附件。加固与产物签名验签独立计时。首启、热启、二次冷启和主进程 PSS 分别与原包、重签包配对统计，排除图形重试与缺测。热启只统计系统明确返回 HOT 的读数。列表滚动仅适用于可识别的列表，缺少观察结果不算通过该场景。
+- `source-16k` 并行启动 Android 15 和 16 的 Google APIs 16 KB x86_64 离线模拟器。自有双 DEX 样本的原包和加固包分别完成新装、回前台、同签名升级和冷启动。系统与进程都须报告 16,384 字节，升级后须读到上一版数据。核对签名、原生库 ELF 与 ZIP 对齐、资源、广播和独立进程。每个系统的检查明细与耗时见 Actions 摘要和 `lab-16k-api-*` 附件。x86_64 模拟器结果不代表 ARM64 真机性能。
 - `source-perf` 在同一台 API 35 离线模拟器上交替安装两个自有样本，签名前核对条目内容和主 DEX 存储方式。每组 12 次二次冷启动，展示耗时、主进程 PSS 和签名后体积。两种存储方式仅供 Lab 对照。真机与模拟器的冷启动收益可能不同，正常构建和签名保留重编产物原有的 DEX 压缩方式。
 - `source-stress` 用自有测试包在托管运行器上做 10、20、50、100、200 渠道验证，并对单包 10、50、100、512 MiB 及同批两份 500 MiB 附加资源核对摘要。报告中的初始并发上限不代表全程并发数。命令行压力结果不代表桌面交互或真实商店分发已验收。
 
@@ -49,7 +51,7 @@ gh workflow run lab.yml --ref feat/1.13-workflows -f tag=source-stress -f publis
 | 模块 | 测试范围 | 需另行验证 |
 | --- | --- | --- |
 | Android 兼容 | 自有应用覆盖升级、Provider、广播、远程服务、多 DEX 和原生库。源码定向回归按原包、仅重签、加固包三组对照 | 发布后固定千款清单与其他系统版本 |
-| 预检与 SO | 框架特征、签名状态、SDK、ABI、资源、ELF 和 ZIP 静态检查 | 16 KB 内核真机和系统依赖 |
+| 预检与 SO | 框架特征、签名状态、SDK、ABI、资源、ELF 和 ZIP 静态检查、16 KB 模拟器运行验证 | ARM64 真机差异和系统依赖 |
 | 性能 | 独立签名取消一次完整 APK 复制。Lab 记录加固耗时、二次冷启和进程 PSS，缺测不按零计 | 跨设备重复测量，不能用单次读数推断性能提升 |
 | Google Play | bundletool 校验、与设备匹配的拆分包、安装时模块和资源 | Play App Signing、按需下载、快速跟进、更新和实际分发 |
 | iOS | 检查应用目标、预览副本改动、准备依赖、展示 Archive 校验 | 签名归档、导出和 iPhone 真机 |
