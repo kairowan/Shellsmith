@@ -104,9 +104,11 @@ def emulator(log, home, avd, api, variant, *, fallback=False, page16k=False):
         # 同一后端禁用 Vulkan 仍可能退出，重试时换用另一套软件渲染后端。
         gpu = graphics_backend(api, fallback)
         print(avd, "软件渲染", gpu, flush=True)
+        # 自有应用专项需要保留后台主进程。普通回归沿用原有设备参数。
+        memory = ["-memory", "4096"] if page16k else []
         proc = subprocess.Popen([SDK / "emulator/emulator", "-avd", avd, "-port", str(PORT),
                                  "-read-only", "-no-snapshot", "-no-window", "-no-boot-anim",
-                                 "-no-audio", "-camera-back", "none", "-gpu", gpu],
+                                 "-no-audio", "-camera-back", "none", "-gpu", gpu, *memory],
                                 stdout=f, stderr=subprocess.STDOUT, env=env)
         try:
             deadline = time.monotonic() + 180

@@ -350,6 +350,20 @@ class ReleaseRegression(unittest.TestCase):
                     device.window_nodes()
                 self.assertEqual(adb.call_count, count)
 
+    def test_回前台等待有效窗口且进程必须保持(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import page_size as pages
+        for new_pid in ("123", "456"):
+            with patch.object(pages.device, "shell", side_effect=["123", "", new_pid, "pid=123 reason=3"]), \
+                    patch.object(pages.device, "focus", side_effect=["", "Window{a u0 launcher/.Home}"]), \
+                    patch.object(pages.device, "launch_activity"), patch.object(pages.device, "foreground"), \
+                    patch("time.sleep"):
+                if new_pid == "123":
+                    pages.resume()
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "系统退出原因 3"):
+                        pages.resume()
+
     def test_短命服务必须由本轮独立进程完成(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
             import page_size as pages

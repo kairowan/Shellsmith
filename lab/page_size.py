@@ -122,6 +122,25 @@ def launch(previous, version):
     return result
 
 
+def resume():
+    pid = device.shell("pidof", PACKAGE)
+    device.shell("input", "keyevent", "KEYCODE_HOME")
+    for _ in range(10):
+        time.sleep(0.5)
+        current = device.focus()
+        if " u0 " in current and f" u0 {PACKAGE}/" not in current:
+            break
+    else:
+        raise RuntimeError("应用未进入后台")
+    device.launch_activity(PACKAGE + "/" + ACTIVITY)
+    device.foreground(PACKAGE)
+    if device.shell("pidof", PACKAGE) != pid:
+        # 仅记录旧进程的系统退出原因编号，不保存原始日志。
+        history = device.shell("dumpsys", "activity", "exit-info", PACKAGE)
+        reason = re.search(rf"\bpid={re.escape(pid)}\b[^\n]*?\breason=(\d+)", history)
+        raise RuntimeError("回前台时主进程改变，系统退出原因 " + (reason[1] if reason else "未知"))
+
+
 def exercise(label, paths, report):
     if device.shell("pm", "list", "packages", PACKAGE):
         raise RuntimeError("拒绝覆盖已有包")
@@ -140,15 +159,7 @@ def exercise(label, paths, report):
                 row.update(group=label, stage=report["stage"])
                 if not index:
                     report["stage"] = f"{label} v{version} 回前台"
-                    pid = device.shell("pidof", PACKAGE)
-                    device.shell("input", "keyevent", "KEYCODE_HOME")
-                    time.sleep(1)
-                    if f" u0 {PACKAGE}/" in device.focus():
-                        raise RuntimeError("应用未进入后台")
-                    device.launch_activity(PACKAGE + "/" + ACTIVITY)
-                    device.foreground(PACKAGE)
-                    if device.shell("pidof", PACKAGE) != pid:
-                        raise RuntimeError("回前台时主进程改变")
+                    resume()
                     row["resume"] = True
                 report["checks"].append(row)
                 print(row["stage"], "通过，进程页大小", row["page"], flush=True)
@@ -175,6 +186,10 @@ def main():
             report.update(abi=spec["abi"], page=spec["page"])
             print("系统", api, spec["abi"], "页大小", spec["page"], flush=True)
             verify_device(spec)
+            # 系统报告开机完成后，首次解锁仍可能触发桌面初始化和窗口重建。
+            device.shell("input", "keyevent", "KEYCODE_HOME")
+            time.sleep(10)
+            device.offline(api)
             for label, apks in paths.items():
                 exercise(label, apks, report)
         if len(report["checks"]) != 16 or len(report["cleaned"]) != 2:
