@@ -350,6 +350,22 @@ class ReleaseRegression(unittest.TestCase):
                     device.window_nodes()
                 self.assertEqual(adb.call_count, count)
 
+    def test_短命服务必须由本轮独立进程完成(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import page_size as pages
+
+        def line(pid, tag):
+            return f"12-17 00:00:00.000  {pid}  {pid} I MocikaSmoke: MOCIKA_SMOKE_{tag}_OK\n"
+
+        old = line(11, "ACTIVITY") + line(22, "REMOTE_SERVICE")
+        logs = old + line(33, "APPLICATION") + line(33, "ACTIVITY") + line(33, "REMOTE_SERVICE")
+        main, remote = pages.markers(logs, "33")
+        self.assertIn("APPLICATION", main)
+        self.assertFalse(remote)
+        logs += line(44, "REMOTE_SERVICE")
+        self.assertEqual(pages.markers(logs, "33")[1], {"REMOTE_SERVICE"})
+        self.assertFalse(pages.markers(logs + line(33, "ACTIVITY"), "33")[1])
+
     def test_专项拒绝错误页大小和丢失的升级数据(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
             import page_size as pages

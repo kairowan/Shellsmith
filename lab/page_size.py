@@ -72,18 +72,27 @@ def prepare(report):
     return paths
 
 
-def markers(pid):
-    if not pid.isdigit():
-        raise RuntimeError("无法确定应用进程")
-    log = device.adb("logcat", "-b", "main", "-d", "-v", "raw", "--pid=" + pid, "MocikaSmoke:I", "*:S")
-    return set(re.findall(r"MOCIKA_SMOKE_(\w+)_OK", log))
+def markers(log, pid):
+    # 服务处理完成就会 stopSelf，不能用稍后的 pidof 判断是否真的执行过。
+    # 只接纳当前主进程 Activity 之后、另一个进程产生的服务记录。
+    main, remote = set(), set()
+    for match in re.finditer(r"\b(\d+)\s+\d+\s+I\s+MocikaSmoke\s*:\s*MOCIKA_SMOKE_(\w+)_OK\s*$", log, re.M):
+        process, event = match.groups()
+        if process == pid:
+            main.add(event)
+            if event == "ACTIVITY":
+                remote.clear()
+        elif "ACTIVITY" in main and event == "REMOTE_SERVICE":
+            remote.add(event)
+    return main, remote
 
 
 def verify_markers(main, remote, previous, version):
     # 每个主进程只允许一条页大小和升级记录，避免误用上一次启动的成功标记。
     pages = {key for key in main if key.startswith("PAGE_")}
     if pages != {f"PAGE_16384_{previous}_{version}"}:
-        raise RuntimeError("应用页大小、版本或上次写入的数据不符合预期")
+        observed = sorted(key for key in pages if re.fullmatch(r"PAGE_\d{1,6}_\d_\d", key))
+        raise RuntimeError(f"应用页大小或升级数据不符，实测 {observed}，预期 16384/{previous}/{version}")
     missing = MARKERS - main
     if "REMOTE_SERVICE" not in remote:
         missing.add("REMOTE_SERVICE")
@@ -96,10 +105,16 @@ def launch(previous, version):
     time.sleep(2)
     device.foreground(PACKAGE)
     pid = device.shell("pidof", PACKAGE)
-    remote = device.shell("pidof", PACKAGE + ":remote")
-    if pid == remote:
-        raise RuntimeError("无法确认独立服务进程")
-    verify_markers(markers(pid), markers(remote), previous, version)
+    if not pid.isdigit():
+        raise RuntimeError("无法确定主进程")
+    for attempt in range(6):
+        log = device.adb("logcat", "-b", "main", "-d", "-v", "threadtime", "MocikaSmoke:I", "*:S")
+        main, remote = markers(log, pid)
+        if remote and MARKERS <= main:
+            break
+        if attempt < 5:
+            time.sleep(0.5)
+    verify_markers(main, remote, previous, version)
     result = dict(page=16384, previous=previous, version=version)
     device.cold_readings(PACKAGE, output, result)
     if device.shell("pidof", PACKAGE) != pid:
