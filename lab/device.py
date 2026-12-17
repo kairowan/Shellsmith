@@ -18,8 +18,12 @@ CALC = "com.darkempire78.opencalculator"
 VARIANTS = ("original", "baseline", "protected")
 
 
+def adb_command(*args):
+    return [SDK / "platform-tools/adb", "-s", f"emulator-{PORT}", *args]
+
+
 def adb(*args, timeout=40):
-    return run(SDK / "platform-tools/adb", "-s", f"emulator-{PORT}", *args, timeout=timeout).strip()
+    return run(*adb_command(*args), timeout=timeout).strip()
 
 
 def shell(*args):
@@ -375,6 +379,23 @@ def memory_pss_kb(memory):
     return None
 
 
+def launch_activity(component):
+    # 非零退出也可能在标准错误中说明原因。只传出固定分类，不记录原始诊断。
+    cmd = adb_command("shell", "am", "start", "-W", "-n", "'" + component + "'")
+    proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=40)
+    launch = proc.stdout.strip()
+    if not proc.returncode and re.search(r"^Status: ok$", launch, re.M):
+        return launch
+    launch += "\n" + proc.stderr
+    if re.search(r"^Status: timeout$", launch, re.M):
+        raise Observation("启动等待超时")
+    if "Permission Denial" in launch or "SecurityException" in launch:
+        raise Observation("启动权限被拒绝")
+    if "Error type 3" in launch or "unable to resolve Intent" in launch:
+        raise Observation("启动入口不存在")
+    raise Observation("启动命令未成功")
+
+
 def startup_ms(launch, expected):
     # 旧系统不返回 LaunchState，只有已强停或首次安装时可以推断冷启。
     state = re.search(r"^LaunchState:[ \t]*(.*)$", launch, re.M)
@@ -428,9 +449,7 @@ def test_one(path, expected, pkg, activity, result):
             time.sleep(1)
         elif step == "二次冷启":
             stop_for_cold_start(pkg)
-        launch = shell("am", "start", "-W", "-n", "'" + component + "'")
-        if not re.search(r"^Status: ok$", launch, re.M):
-            raise Observation("启动命令未成功")
+        launch = launch_activity(component)
         time.sleep(2)
         foreground(pkg, handle_dialogs=True)
         result[step] = launch

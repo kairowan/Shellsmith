@@ -30,7 +30,7 @@ STEPS = {PASS, MISSING, "校验", "安装", "查找入口", "首启", "界面检
          "笔记搜索", "列表翻页", "回前台", "二次冷启", "场景断言"}
 REASONS = {"模拟器退出", "界面树不可读", "界面树缺少可验证内容", "未解析桌面入口", "旧版应用警告",
            "系统权限请求", "系统设置", "文件选择器", "目标窗口未获焦点", "主进程不可见",
-           "启动命令未成功", "Java 崩溃", "Native 崩溃", "AndroidX 初始化类型错误",
+           "启动等待超时", "启动入口不存在", "启动权限被拒绝", "启动命令未成功", "Java 崩溃", "Native 崩溃", "AndroidX 初始化类型错误",
            "旧进程或窗口未退出", "依赖注入初始化失败", "数据库表缺失", "类加载失败", "原生库加载失败",
            "检查异常", "命令超时", "命令失败", "不支持的架构", "无 DEX", "清单命名空间",
            "清单整数格式", "清单自定义属性", "清单重打包", "构建工具缺失", "数据库模型索引", "构建命令失败"}
@@ -158,16 +158,27 @@ def diagnostic_text(reasons, perf):
     return "、".join(items)
 
 
-def source_compat():
+def source_samples(selection):
     apps = {app["package"]: app for app in samples(1000)}
-    records = run_shard(None, "35-source", [apps[pkg] for pkg in COMPAT])
+    names = [s.strip() for s in selection.split(",")] if selection else COMPAT
+    if len(names) > 16 or len(set(names)) != len(names) or any(name not in apps for name in names):
+        raise ValueError("请选择固定清单内的 1 至 16 个不同包名，使用英文逗号分隔")
+    return [apps[name] for name in names]
+
+
+def source_compat():
+    selection = os.getenv("LAB_PACKAGES", "")
+    chosen = source_samples(selection)
+    records = run_shard(None, "35-source", chosen)
     ok = True
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
         from device import graphics_backend
         print("## 源码定向回归 · API 35 ·", os.environ["GITHUB_SHA"], file=out)
+        print("指定包名复测" if selection else "固定定向名单", len(chosen), "款。", file=out)
         print("首选软件渲染后端", graphics_backend(35), "，切换后端的样本不用于性能对比。", file=out)
         print("|包名|构建|原包|仅重签|加固包|诊断|定向结论|加固 ms|首启 ms（原包 / 重签 / 加固）|热启 ms|二次冷启 ms|PSS KiB|\n|---|---|---|---|---|---|---|---|---|---|---|---|", file=out)
-        for pkg in COMPAT:
+        for app in chosen:
+            pkg = app["package"]
             row = records.get(pkg, {})
             steps = [row.get(key, MISSING) for key in ("build", *VARIANTS)]
             verdict = source_verdict(pkg, row)
@@ -360,6 +371,8 @@ small{{overflow-wrap:anywhere}}input:checked~table .pass{{display:none}}
 if __name__ == "__main__":
     if sys.argv[1] == "source":
         source_compat()
+    elif sys.argv[1] == "check-source":
+        source_samples(os.environ["LAB_PACKAGES"])
     elif sys.argv[1] == "plan":
         if not valid_tag(os.environ["TAG"], os.getenv("GITHUB_SHA", "")):
             raise ValueError("无效版本标签")

@@ -8,6 +8,10 @@ on:
         description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试、source-perf 冷启动对照（分支源码不发布）
         required: true
         type: string
+      packages:
+        description: 仅 source 可选，填写千款清单内的包名，英文逗号分隔，最多 16 款。留空使用固定定向名单
+        type: string
+        required: false
       renderer:
         description: 仅 source 定向验证使用的模拟器图形后端，三组使用相同首选项
         type: choice
@@ -41,6 +45,9 @@ jobs:
       shards: ${{ steps.plan.outputs.shards }}
       digest: ${{ steps.asset.outputs.digest || steps.source_bundle.outputs.digest }}
     steps:
+      - name: 全量回归不接受按包名筛选
+        if: inputs.packages != ''
+        run: exit 1
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -212,12 +219,17 @@ jobs:
       ANDROID_NDK_VERSION: 29.0.14206865
       ANDROID_NDK_API19_VERSION: 25.2.9519653
     steps:
-      - name: 源码验证不允许发布报告
-        if: inputs.publish
+      - name: 源码验证禁止发布，仅定向回归允许指定包名
+        if: inputs.publish || (inputs.packages != '' && inputs.tag != 'source')
         run: exit 1
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: 构建前校验定向包名
+        if: inputs.tag == 'source' && inputs.packages != ''
+        env:
+          LAB_PACKAGES: ${{ inputs.packages }}
+        run: python3 lab/regression.py check-source
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -248,6 +260,7 @@ jobs:
         if: inputs.tag == 'source'
         env:
           LAB_RENDERER: ${{ inputs.renderer }}
+          LAB_PACKAGES: ${{ inputs.packages }}
         run: python3 lab/regression.py source
 
   report:

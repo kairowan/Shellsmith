@@ -346,6 +346,43 @@ class ReleaseRegression(unittest.TestCase):
             self.assertEqual(device.crash_reason("test.other"), "AndroidX 初始化类型错误")
             self.assertIsNone(device.crash_reason("test"))
 
+    def test_指定复测只接受清单内的不同包名并检查全部选项(self):
+        apps = lab.samples(1000)
+        self.assertEqual([a["package"] for a in lab.source_samples("")], list(lab.COMPAT))
+        selection = "com.kin.athena, " + self.pkg
+        for bad in (" ", ",", self.pkg + ",", selection + "," + self.pkg, "unknown.invalid",
+                    self.pkg + "; exit", ",".join(a["package"] for a in apps[:17])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                lab.source_samples(bad)
+        summary = self.root / "chosen.md"
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary), GITHUB_SHA="b" * 40,
+                        LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root), LAB_PACKAGES=selection), \
+                patch.object(lab, "run_shard", return_value={self.pkg: self.record}) as run:
+            with self.assertRaises(SystemExit):
+                lab.source_compat()
+            self.assertEqual([a["package"] for a in run.call_args.args[2]], ["com.kin.athena", self.pkg])
+            self.assertIn("指定包名复测 2 款", summary.read_text())
+            self.assertIn(lab.MISSING, summary.read_text())
+
+    def test_启动失败仅记录固定分类(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        with patch.object(device, "PORT", 5560), patch.object(device.subprocess, "run") as run:
+            proc = run.return_value
+            proc.returncode, proc.stdout, proc.stderr = 0, "Status: ok\nTotalTime: 200", ""
+            self.assertEqual(device.launch_activity("app.demo/.Main"), proc.stdout)
+            self.assertIn("emulator-5560", run.call_args.args[0])
+            for code, stdout, stderr, reason in [
+                (0, "Status: timeout", "", "启动等待超时"), (1, "", "Error type 3", "启动入口不存在"),
+                (1, "", "Permission Denial", "启动权限被拒绝"), (0, "Status: okay", "", "启动命令未成功"),
+                (1, "Status: ok", "", "启动命令未成功"),
+            ]:
+                proc.returncode, proc.stdout, proc.stderr = code, stdout, stderr + "\n/private/path"
+                with self.assertRaises(device.Observation) as caught:
+                    device.launch_activity("app.demo/.Main")
+                self.assertEqual(str(caught.exception), reason)
+                self.assertIn(reason, lab.REASONS)
+
     def test_源码回归拒绝缺项且不允许本地执行(self):
         with patch.dict(os.environ, GITHUB_ACTIONS="false"):
             with self.assertRaisesRegex(RuntimeError, "GitHub"):
