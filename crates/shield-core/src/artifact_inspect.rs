@@ -230,7 +230,23 @@ fn metrics(path: &Path, sha: &str) -> Result<Value> {
     Ok(result)
 }
 
+// ELF 解析需要连续内存。复用同一缓冲区，按声明长度分配，额外读一次确认 EOF 和 CRC。
+fn read_library(reader: &mut impl Read, size: u64, data: &mut Vec<u8>) -> Result<()> {
+    ensure!(size <= MAX_SO, "动态库超出读取限制");
+    let len = size as usize;
+    data.clear();
+    data.try_reserve_exact(len)
+        .context("无法分配动态库读取缓冲区")?;
+    reader.take(size).read_to_end(data)?;
+    ensure!(
+        data.len() == len && reader.read(&mut [0u8; 1])? == 0,
+        "库长度不匹配"
+    );
+    Ok(())
+}
+
 pub fn inspect(path: &Path) -> Result<Value> {
+    let mut data = Vec::new();
     let mut libs = vec![];
     let mut signals = BTreeSet::new();
     let mut resources = 0;
@@ -265,12 +281,10 @@ pub fn inspect(path: &Path) -> Result<Value> {
             } else {
                 item.file_name().to_string_lossy().into_owned()
             };
-            let mut bytes = vec![];
-            fs::File::open(item.path())?
-                .take(MAX_SO + 1)
-                .read_to_end(&mut bytes)?;
-            ensure!(bytes.len() as u64 <= MAX_SO, "动态库超出读取限制");
-            libs.push(library(name, &bytes, None)?);
+            let mut file = fs::File::open(item.path())?;
+            let size = file.metadata()?.len();
+            read_library(&mut file, size, &mut data)?;
+            libs.push(library(name, &data, None)?);
         }
         ensure!(!libs.is_empty(), "未找到可读的 SO 文件");
     } else {
@@ -282,8 +296,8 @@ pub fn inspect(path: &Path) -> Result<Value> {
         let mut archive = checked_archive(path)?;
         let mut total = 0;
         for i in 0..archive.len() {
-            let mut entry = archive.by_index(i)?;
-            let name = entry.name()?.into_owned();
+            let entry = archive.by_index_data(i)?;
+            let name = entry.name()?;
             if entry.is_dir() {
                 continue;
             }
@@ -321,6 +335,8 @@ pub fn inspect(path: &Path) -> Result<Value> {
                 );
                 total += entry.size();
                 ensure!(total <= 1024u64 << 20, "库解压总量超出限制");
+                let name = name.into_owned();
+                let mut entry = archive.by_index(i)?;
                 let aligned = if extension == "apk"
                     && entry.compression() == zip::CompressionMethod::Stored
                 {
@@ -328,10 +344,8 @@ pub fn inspect(path: &Path) -> Result<Value> {
                 } else {
                     None
                 };
-                let mut data = Vec::new();
                 let expected = entry.size();
-                (&mut entry).take(expected + 1).read_to_end(&mut data)?;
-                ensure!(data.len() as u64 == expected, "库长度不匹配");
+                read_library(&mut entry, expected, &mut data)?;
                 libs.push(library(name, &data, aligned)?);
             }
         }
@@ -352,6 +366,19 @@ pub fn inspect(path: &Path) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn 动态库缓冲复用且拒绝截断超长和伪造体积() {
+        let mut buf = vec![];
+        read_library(&mut &b"abcd"[..], 4, &mut buf).unwrap();
+        let capacity = buf.capacity();
+        read_library(&mut &b"xy"[..], 2, &mut buf).unwrap();
+        assert_eq!(buf, b"xy");
+        assert_eq!(buf.capacity(), capacity);
+        for declared in [1, 3, MAX_SO + 1] {
+            assert!(read_library(&mut &b"xy"[..], declared, &mut buf).is_err());
+        }
+    }
+
     #[test]
     fn 按目录识别架构且兼容混合模块() {
         assert_eq!(path_abi("base/lib/x86_64/foo.so"), Some("x86_64"));

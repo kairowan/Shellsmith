@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试（分支源码不发布）
+        description: 发布标签，或 source 定向验证、source-full 千款验证、source-stress 渠道压力测试、source-perf 冷启动对照（分支源码不发布）
         required: true
         type: string
       renderer:
@@ -32,7 +32,7 @@ permissions:
 
 jobs:
   plan:
-    if: github.event_name != 'workflow_dispatch' || (inputs.tag != 'source' && inputs.tag != 'source-stress')
+    if: github.event_name != 'workflow_dispatch' || (inputs.tag != 'source' && inputs.tag != 'source-stress' && inputs.tag != 'source-perf')
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
@@ -203,8 +203,8 @@ jobs:
           retention-days: 3
 
   source:
-    name: ${{ inputs.tag == 'source-stress' && '自有渠道应用压力验证' || '源码定向回归 · API 35' }}
-    if: github.event_name == 'workflow_dispatch' && (inputs.tag == 'source' || inputs.tag == 'source-stress')
+    name: ${{ inputs.tag == 'source-stress' && '自有渠道应用压力验证' || inputs.tag == 'source-perf' && '冷启动与内存对照 · API 35' || '源码定向回归 · API 35' }}
+    if: github.event_name == 'workflow_dispatch' && (inputs.tag == 'source' || inputs.tag == 'source-stress' || inputs.tag == 'source-perf')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.tag == 'source-stress' && 180 || 70 }}
     env:
@@ -229,14 +229,21 @@ jobs:
       - *emulator
       - name: 构建当前提交的运行时与 CLI
         run: bash lab/source-bundle.sh
-      - name: 构建自有样本并执行渠道压力测试
-        if: inputs.tag == 'source-stress'
+      - name: 构建自有样本
+        if: inputs.tag == 'source-stress' || inputs.tag == 'source-perf'
         run: |
           set -euo pipefail
-          export LAB_DATA=$(mktemp -d)
           sdkmanager "cmake;3.22.1"
           bash shield-stub/gradlew -p tests/fixtures/android-smoke-app :app:assembleRelease --no-daemon
-          python3 lab/batch_stress.py
+      - name: 执行渠道压力测试
+        if: inputs.tag == 'source-stress'
+        run: LAB_DATA=$(mktemp -d) python3 lab/batch_stress.py
+      - name: 校验同内容差异并交替测量冷启动与内存
+        if: inputs.tag == 'source-perf'
+        run: |
+          set -euo pipefail
+          bash tests/scripts/build-smoke-multidex.sh tests/fixtures/android-smoke-app/app/build/outputs/apk/release/app-release-unsigned.apk "$LAB_DATA/fixture.apk" 19
+          python3 lab/performance.py
       - name: 验证清单重打包和启动兼容性
         if: inputs.tag == 'source'
         env:

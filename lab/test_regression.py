@@ -202,6 +202,24 @@ class ReleaseRegression(unittest.TestCase):
             self.assertEqual([case[0] for case in cases], ["b", "a", "b", "a", "b"])
             self.assertEqual(len(set(names)), 4)
 
+    def test_冷启动对照拒绝内容变化和相同压缩策略(self):
+        from performance import verify_pair
+        import zipfile
+
+        def apk(name, compression, asset=b"same"):
+            path = self.root / name
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("classes.dex", b"demo", compress_type=compression)
+                z.writestr("assets/item", asset)
+            return path
+
+        direct = apk("a.apk", zipfile.ZIP_STORED)
+        verify_pair(direct, apk("b.apk", zipfile.ZIP_DEFLATED))
+        with self.assertRaises(ValueError):
+            verify_pair(direct, direct)
+        with self.assertRaises(ValueError):
+            verify_pair(direct, apk("c.apk", zipfile.ZIP_DEFLATED, b"other"))
+
     def test_仅定向回归可指定图形后端且重试切换实现(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root), SHARD="35-source", LAB_RENDERER="lavapipe"):
             import device

@@ -659,9 +659,10 @@ fn archive_dexes(path: &Path) -> Result<BTreeMap<String, String>> {
 /// zip 2.x 会按名称覆盖重复中央目录记录，必须在其去重后的视图之外核验条目数。
 pub fn checked_archive(path: &Path) -> Result<zip::ZipArchive<File>> {
     let archive = zip::ZipArchive::new(File::open(path)?)?;
-    let mut raw = File::open(path)?;
-    let length = raw.metadata()?.len();
-    raw.seek(SeekFrom::Start(archive.central_directory_start()))?;
+    let mut raw = std::io::BufReader::with_capacity(64 * 1024, File::open(path)?);
+    let length = raw.get_ref().metadata()?.len();
+    let mut position = archive.central_directory_start();
+    raw.seek(SeekFrom::Start(position))?;
     let mut count = 0;
     loop {
         let mut signature = [0u8; 4];
@@ -675,12 +676,12 @@ pub fn checked_archive(path: &Path) -> Result<zip::ZipArchive<File>> {
             .into_iter()
             .map(|at| u16::from_le_bytes([header[at], header[at + 1]]) as u64)
             .sum();
-        let end = raw
-            .stream_position()?
-            .checked_add(variable)
+        // 固定头 46 字节，文件名、扩展区和注释的三个长度字段均为 u16。
+        position = position
+            .checked_add(46 + variable)
             .context("ZIP 中央目录溢出")?;
-        ensure!(end <= length, "ZIP 中央目录越界");
-        raw.seek(SeekFrom::Start(end))?;
+        ensure!(position <= length, "ZIP 中央目录越界");
+        raw.seek_relative(variable as i64)?;
         count += 1;
         ensure!(count <= archive.len(), "安装包包含重复 ZIP 条目");
     }

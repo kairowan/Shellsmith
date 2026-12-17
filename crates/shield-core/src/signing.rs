@@ -5,8 +5,8 @@ use std::process::Stdio;
 use tempfile::{NamedTempFile, TempDir};
 
 use crate::diagnostic::{Diagnostic, FailureCode, ToolName};
-use crate::utils::{find_java, no_window_command, staging_parent};
-use crate::zipalign::{align_into, NativeLibraryPackaging};
+use crate::utils::{apk_java_command, find_java, staging_parent};
+use crate::zipalign::prepare_signing_input;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum KeystoreType {
@@ -160,17 +160,13 @@ fn sign_apk_with_java(
 
     let aligned_input = password_dir.path().join("aligned.apk");
     on_progress(SigningProgressStep::Align).map_err(anyhow::Error::msg)?;
-    align_into(
-        &opts.apk_path,
-        &aligned_input,
-        NativeLibraryPackaging::Preserve,
-    )
-    .context("内置 APK 对齐失败")
-    .map_err(|err| {
-        Diagnostic::from_error(&err)
-            .or_code(FailureCode::AlignmentFailed)
-            .attach(err)
-    })?;
+    prepare_signing_input(&opts.apk_path, &aligned_input)
+        .context("内置 APK 对齐失败")
+        .map_err(|err| {
+            Diagnostic::from_error(&err)
+                .or_code(FailureCode::AlignmentFailed)
+                .attach(err)
+        })?;
 
     // 暂存 APK 和 V4 附件由同一个任务目录持有；任何提前返回都会把两者一起清理。
     let (staging_dir, staged_output, staged_idsig) = create_signing_stage(&output_parent)?;
@@ -206,7 +202,7 @@ fn sign_apk_with_java(
     ];
 
     on_progress(SigningProgressStep::Sign).map_err(anyhow::Error::msg)?;
-    let output = no_window_command(java)
+    let output = apk_java_command(java)
         .args(&cmd_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
