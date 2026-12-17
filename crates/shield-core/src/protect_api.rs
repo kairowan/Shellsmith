@@ -7,9 +7,7 @@ use std::sync::{
     Arc,
 };
 
-use crate::apk_inspect::{
-    check_apk, extract_apk_cert_fingerprint, normalize_fingerprint, ApkCheckOutcome,
-};
+use crate::apk_inspect::{inspect_with_java, normalize_fingerprint, ApkCheckOutcome};
 use crate::diagnostic::{Diagnostic, FailureCode, ToolName};
 use crate::error::ShieldError;
 use crate::fusion_contract::FusionPlan;
@@ -480,11 +478,11 @@ fn protect_apk_inner(
     print_step("检查工具");
     print_success("所有工具就绪");
 
-    let apk_check = check_apk(&opts.input, Some(&apksigner)).map_err(ShieldError::from)?;
+    let (apk_check, certificate) =
+        inspect_with_java(&opts.input, Some(&apksigner), Some(&java)).map_err(ShieldError::from)?;
     validate_apk_eligibility(&apk_check).map_err(preflight)?;
     validate_exclusions(&apk_check.native_abis, &opts.excluded_abis).map_err(preflight)?;
-    let input_signature =
-        extract_apk_cert_fingerprint(&opts.input, Some(&apksigner)).map_err(ShieldError::from)?;
+    let input_signature = certificate.map_err(ShieldError::from)?;
     let signature =
         resolve_runtime_certificate(&input_signature, opts.runtime_cert_fingerprint.as_deref())
             .map_err(preflight)?;
