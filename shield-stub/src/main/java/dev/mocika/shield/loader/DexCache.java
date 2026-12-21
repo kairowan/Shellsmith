@@ -61,16 +61,34 @@ final class DexCache {
         File cacheDir = new File(baseDir, cacheName);
         if (profiler != null) profiler.stage("cache_identity", identity.count, 0);
 
-        if (cacheDir.exists()) {
-            if (validate(cacheDir, identity)) {
-                if (profiler != null) profiler.stage("cache_dex_hash", identity.count, 0);
-                if (restoreRuntime) Ld.initializeEmbeddedRuntime(context);
-                if (profiler != null) profiler.stage(restoreRuntime ? "cache_runtime" : "cache_runtime_deferred", identity.count, 0);
-                return files(cacheDir, identity.count);
+        // 同一进程的重叠文件锁会抛异常。跨进程则必须先拿锁，再判断 .tmp 是否残留。
+        synchronized (DexCache.class) {
+            try (FileOutputStream file = openLock(context)) {
+                file.getChannel().lock();
+                if (!validate(cacheDir, identity)) {
+                    if (cacheDir.exists()) removeInvalidCache(cacheDir);
+                    return publish(context, identity, cacheDir);
+                }
             }
-            removeInvalidCache(cacheDir);
         }
+        if (profiler != null) profiler.stage("cache_dex_hash", identity.count, 0);
+        if (restoreRuntime) Ld.initializeEmbeddedRuntime(context);
+        if (profiler != null) profiler.stage(restoreRuntime ? "cache_runtime" : "cache_runtime_deferred", identity.count, 0);
+        return files(cacheDir, identity.count);
+    }
 
+    private static FileOutputStream openLock(Context context) throws Exception {
+        // 锁文件独立于版本目录和清理范围，避免锁定的文件被删除后出现第二把锁。
+        File directory = context.getDir("mocika_locks", Context.MODE_PRIVATE);
+        File lock = new File(directory, "dex.lock");
+        if (!isDirectChild(directory, lock) || lock.length() != 0) throw new SecurityException("C13");
+        // 文件始终为空。关闭流时关联通道也会关闭并释放锁，包括从异常路径返回时。
+        return new FileOutputStream(lock);
+    }
+
+    private static List<File> publish(Context context, Identity identity, File cacheDir) throws Exception {
+        File baseDir = cacheDir.getParentFile();
+        String cacheName = cacheDir.getName();
         File temporary = new File(baseDir, cacheName + ".tmp");
         if (temporary.exists() && !deleteRecursive(temporary)) {
             throw new SecurityException("C02");
@@ -111,14 +129,17 @@ final class DexCache {
         }
     }
 
-    static void clear(Context context) throws Exception {
+    static synchronized void clear(Context context) throws Exception {
         File directory = context.getDir("app_dex", Context.MODE_PRIVATE);
         if (!isDirectChild(new File(context.getApplicationInfo().dataDir), directory)) {
             throw new SecurityException("C13");
         }
-        File[] children = directory.listFiles();
-        if (children == null) throw new SecurityException("C13");
-        for (File child : children) removeInvalidCache(child);
+        try (FileOutputStream file = openLock(context)) {
+            file.getChannel().lock();
+            File[] children = directory.listFiles();
+            if (children == null) throw new SecurityException("C13");
+            for (File child : children) removeInvalidCache(child);
+        }
     }
 
     static boolean validate(File cacheDir, Identity identity) throws Exception {

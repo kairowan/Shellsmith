@@ -9,7 +9,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/mocika-protect-e2e.XXXXXX")"
 trap 'echo "端到端检查失败，第 $LINENO 行：${BASH_COMMAND}；产物保留在 $WORK" >&2' ERR
 trap 'status=$?; if [[ "$status" == 0 ]]; then rm -rf "$WORK"; fi' EXIT
 
-for command in java keytool cargo unzip; do
+for command in java javac keytool cargo unzip python3; do
   command -v "$command" >/dev/null || { echo "缺少命令: $command" >&2; exit 1; }
 done
 
@@ -29,6 +29,7 @@ test -f "$ROOT/shield-stub/build/outputs/resources/resources.zip" || {
   exit 1
 }
 
+python3 "$ROOT/tests/scripts/check-dex-cache-processes.py"
 bash "$ROOT/scripts/ci-gradle.sh" "$ROOT/shield-stub/gradlew" -p "$FIXTURE" :app:assembleRelease --no-daemon
 cargo build --release -p shield-cli --manifest-path "$ROOT/Cargo.toml"
 
