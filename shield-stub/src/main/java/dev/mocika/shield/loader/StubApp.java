@@ -95,8 +95,6 @@ public class StubApp extends Application {
                 componentFactoryActive = true;
             } else {
                 // BYOS 的旧系统 Keystore 启动适配需要已 attach 的壳 Application。
-                List<File> dexFiles = Ld.prepareDexFiles(this);
-                if (startupProfiler != null) startupProfiler.stage("file_dex", dexFiles.size(), 0);
                 loader = base.getClassLoader();
                 // ponytail: 仅并行一个 SO 准备任务；更细调度需计时证明收益，全部校验汇合后才启动原应用。
                 java.util.concurrent.FutureTask<File> nativePreparation = new java.util.concurrent.FutureTask<>(
@@ -106,9 +104,8 @@ public class StubApp extends Application {
                         });
                 Thread worker = new Thread(nativePreparation, "shellsmith-native-cache");
                 worker.setDaemon(true);
-                worker.start();
                 try {
-                    DexInjector.inject(base, dexFiles);
+                    DexCache.load(this, loader, worker, startupProfiler);
                     if (startupProfiler != null) startupProfiler.stage("file_inject", 0, 0);
                     File directory = nativePreparation.get();
                     MocikaAssets.activateNativeOverlay(base);

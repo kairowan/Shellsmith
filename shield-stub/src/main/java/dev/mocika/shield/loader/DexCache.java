@@ -48,11 +48,22 @@ final class DexCache {
         }
     }
 
-    static List<File> load(Context context) throws Exception {
-        return load(context, true);
+    // 同一进程的重叠文件锁会抛异常。跨进程必须从判断 .tmp 残留一直互斥到
+    // ART 打开全部 DEX，避免把加载期间短暂出现的 .flock 文件当成非法缓存。
+    static synchronized List<File> load(Context context, ClassLoader loader, Thread nativeWorker,
+                                        MemoryRuntimeProfiler startupProfiler) throws Exception {
+        try (FileOutputStream file = openLock(context)) {
+            file.getChannel().lock();
+            List<File> dexFiles = loadLocked(context, nativeWorker == null);
+            if (startupProfiler != null) startupProfiler.stage("file_dex", dexFiles.size(), 0);
+            // 常规启动仍并行准备原生库，调用方在锁外等待该任务完成。
+            if (nativeWorker != null) nativeWorker.start();
+            if (loader != null) DexInjector.inject(context, loader, dexFiles);
+            return dexFiles;
+        }
     }
 
-    static List<File> load(Context context, boolean restoreRuntime) throws Exception {
+    private static List<File> loadLocked(Context context, boolean restoreRuntime) throws Exception {
         MemoryRuntimeProfiler profiler = MemoryRuntimeProfiler.start();
         Identity identity = readIdentity(context);
         long versionCode = getVersionCode(context);
@@ -61,15 +72,9 @@ final class DexCache {
         File cacheDir = new File(baseDir, cacheName);
         if (profiler != null) profiler.stage("cache_identity", identity.count, 0);
 
-        // 同一进程的重叠文件锁会抛异常。跨进程则必须先拿锁，再判断 .tmp 是否残留。
-        synchronized (DexCache.class) {
-            try (FileOutputStream file = openLock(context)) {
-                file.getChannel().lock();
-                if (!validate(cacheDir, identity)) {
-                    if (cacheDir.exists()) removeInvalidCache(cacheDir);
-                    return publish(context, identity, cacheDir);
-                }
-            }
+        if (!validate(cacheDir, identity)) {
+            if (cacheDir.exists()) removeInvalidCache(cacheDir);
+            return publish(context, identity, cacheDir);
         }
         if (profiler != null) profiler.stage("cache_dex_hash", identity.count, 0);
         if (restoreRuntime) Ld.initializeEmbeddedRuntime(context);

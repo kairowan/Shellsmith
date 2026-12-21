@@ -54,6 +54,16 @@ class MemoryRuntimeProfiler {
     static MemoryRuntimeProfiler start() { return null; }
     void stage(String name, int count, long bytes) {}
 }
+class DexInjector {
+    static void inject(Context ctx, ClassLoader loader, java.util.List<File> files) throws Exception {
+        if (!"first".equals(Probe.mode)) return;
+        // Android 9 的 ART 会在打开文件时于同目录短暂创建锁文件。
+        Path lock = Files.createFile(Path.of(files.get(0) + ".arm64.flock"));
+        Files.createFile(Path.of("opening"));
+        while (!Files.exists(Path.of("opened"))) Thread.sleep(10);
+        Files.delete(lock);
+    }
+}
 class Ld {
     static boolean initialized;
     static void initializeEmbeddedRuntime(Context ctx) { initialized = true; }
@@ -78,7 +88,7 @@ public class Probe {
         if ("clear".equals(mode)) { DexCache.clear(ctx); return; }
         System.setProperty("root", DexCache.calculateRoot(new File("."), 1, 1));
         if ("second".equals(mode)) Files.createFile(Path.of("started"));
-        File dex = DexCache.load(ctx).get(0);
+        File dex = DexCache.load(ctx, Probe.class.getClassLoader(), null, null).get(0);
         if (!"fixture".equals(Files.readString(dex.toPath())) || dex.canWrite()
                 || !new File(dex.getParentFile(), ".done").isFile()) throw new AssertionError();
         if ("second".equals(mode) && !Ld.initialized) throw new AssertionError("未命中首进程缓存");
@@ -113,14 +123,14 @@ def main():
             second = subprocess.Popen([*java, "second"], cwd=work)
             processes.append(second)
             wait_marker(work / "started", second)
-            # 旧代码会删除首进程的临时目录，抢先发布自己的缓存。
-            try:
-                second.wait(timeout=1)
-            except subprocess.TimeoutExpired:
-                pass
-            else:
-                raise AssertionError("首进程尚未发布，第二个进程已退出")
-            (work / "resume").touch()
+            for stage, release in (("writing", "resume"), ("opening", "opened")):
+                wait_marker(work / stage, processes[0])
+                try:
+                    second.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    (work / release).touch()
+                else:
+                    raise AssertionError(f"首进程仍处于 {stage}，第二个进程已退出")
             if [proc.wait(timeout=15) for proc in processes] != [0, 0]:
                 raise AssertionError("并发加载失败")
         finally:
