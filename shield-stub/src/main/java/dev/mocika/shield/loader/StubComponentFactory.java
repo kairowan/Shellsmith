@@ -72,6 +72,9 @@ public class StubComponentFactory extends AppComponentFactory {
     @Override
     public Activity instantiateActivity(ClassLoader loader, String className, Intent intent)
             throws InstantiationException, IllegalAccessException, ClassNotFoundException {
+        if (ByosKeyClient.isRecoveryActivity(className)) {
+            return super.instantiateActivity(loader, className, intent);
+        }
         return requireDelegate(requireState()).instantiateActivity(loader, className, intent);
     }
 

@@ -26,12 +26,36 @@ import org.json.JSONObject;
 
 /** BYOS 专用资源中的客户端；不落盘、不缓存 IKM，不提供鉴权降级。 */
 final class ByosKeyClient {
+    static boolean isRecoveryProcess(Context context) {
+        return (context.getPackageName() + ByosRecoveryActivity.PROCESS)
+                .equals(ByosRecoveryActivity.processName(context));
+    }
+
+    static boolean isRecoveryActivity(String name) {
+        return ByosRecoveryActivity.class.getName().equals(name);
+    }
+
+    static final class StartupFailure extends SecurityException {
+        StartupFailure(Throwable error) { super(failure(error).getMessage()); }
+    }
+
+    static String startupCode(Throwable error) {
+        // 已有缓存时取钥可能在原生库准备任务中执行，FutureTask.get 会包装异常。
+        if (error instanceof java.util.concurrent.ExecutionException) error = error.getCause();
+        return error instanceof StartupFailure ? error.getMessage() : null;
+    }
+
+    static void handleStartupFailure(Context context, Exception error) {
+        String code = startupCode(error);
+        if (code != null) ByosRecoveryActivity.show(context, code);
+    }
+
     static byte[] fetch(Context ctx, String endpoint, String token, String certificate) {
         if (Build.VERSION.SDK_INT < ByosProof.MIN_API) throw new SecurityException("K00");
         try (AutoCloseable startup = ByosProof.startupContext(ctx)) {
             return fetchWithContext(ctx, endpoint, token, certificate);
         } catch (Exception error) {
-            throw failure(error);
+            throw new StartupFailure(error);
         }
     }
 

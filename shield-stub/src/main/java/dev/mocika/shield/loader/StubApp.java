@@ -80,6 +80,7 @@ public class StubApp extends Application {
     @Override
     protected void attachBaseContext(Context base) {
         super.attachBaseContext(base);
+        if (ByosKeyClient.isRecoveryProcess(base)) return;
         startupProfiler = MemoryRuntimeProfiler.start();
         try {
             MocikaAssets.install(base);
@@ -134,6 +135,7 @@ public class StubApp extends Application {
             TheRouterCompat.prepare(this);
             if (startupProfiler != null) startupProfiler.stage("application_attach", 0, 0);
         } catch (Exception e) {
+            ByosKeyClient.handleStartupFailure(base, e);
             throw new RuntimeException("init", e);
         }
     }
