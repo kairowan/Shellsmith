@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,29 @@ class ReleaseRegression(unittest.TestCase):
 
     def report(self, healthy=True):
         return lab.summarize(self.info, self.apps, self.root, healthy)
+
+    def test_镜像回退仅缓存长度和摘要都匹配的原包(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root)):
+            import catalog
+
+        spec = dict(name="/sample.apk", size=3, sha256=hashlib.sha256(b"apk").hexdigest())
+        fallback = "https://mirrors.tuna.tsinghua.edu.cn/fdroid/repo"
+        seen = []
+
+        def download(url, path, limit):
+            self.assertEqual(limit, spec["size"])
+            seen.append(url)
+            if len(seen) == 1:
+                raise TimeoutError()
+            path.write_bytes({2: b"bad", 3: b"ap"}.get(len(seen), b"apk"))
+
+        with patch.object(catalog, "DATA", self.root), patch.object(catalog, "get", download):
+            dest = catalog.fetch({"file": spec})
+            self.assertEqual(dest.read_bytes(), b"apk")
+            self.assertEqual(seen, [m + spec["name"] for m in catalog.MIRRORS[:4]])
+            self.assertEqual(seen[1], fallback + spec["name"])
+            self.assertEqual(catalog.fetch({"file": spec}), dest)
+            self.assertEqual(len(seen), 4)
 
     def test_分支源码必须绑定完整提交(self):
         commit = "a" * 40
