@@ -250,19 +250,12 @@ pub(crate) fn configure_byos(apk_dir: &Path, auth: crate::ByosAuth) -> Result<()
         !content.contains("dev.mocika.shield.BYOS"),
         "原 APK 已占用 BYOS 能力字段"
     );
-    anyhow::ensure!(
-        !content.contains(":shellsmith_recovery")
-            && !content.contains("dev.mocika.shield.loader.ByosRecoveryActivity"),
-        "原 APK 已占用 BYOS 授权提示页或其独立进程"
-    );
     let close = content
         .rfind("</application>")
         .context("Manifest 缺少 application")?;
     content.insert_str(
         close,
-        r#"<meta-data android:name="dev.mocika.shield.BYOS" android:value="true" />
-<activity android:name="dev.mocika.shield.loader.ByosRecoveryActivity" android:process=":shellsmith_recovery" android:exported="false" android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
-"#,
+        "<meta-data android:name=\"dev.mocika.shield.BYOS\" android:value=\"true\" />\n",
     );
     if !content.contains("\"android.permission.INTERNET\"") {
         let start = content
@@ -542,10 +535,8 @@ mod tests {
                 if accepted {
                     assert_eq!(result.matches("android.permission.INTERNET").count(), 1);
                     assert!(result.contains("dev.mocika.shield.BYOS"));
-                    assert_eq!(result.matches("ByosRecoveryActivity").count(), 1);
-                    assert!(result.contains(
-                        r#"android:process=":shellsmith_recovery" android:exported="false""#
-                    ));
+                    assert!(!result.contains("ByosRecoveryActivity"));
+                    assert!(!result.contains(":shellsmith_recovery"));
                     assert_eq!(
                         result.contains("com.android.vending"),
                         auth == crate::ByosAuth::PlayIntegrity
@@ -555,17 +546,6 @@ mod tests {
                     assert_eq!(result, manifest);
                 }
             }
-        }
-        for attribute in [
-            r#"android:process=":shellsmith_recovery""#,
-            r#"android:name="dev.mocika.shield.loader.ByosRecoveryActivity""#,
-        ] {
-            let path = dir.path().join("AndroidManifest.xml");
-            let input =
-                format!("<manifest><application><activity {attribute}/></application></manifest>");
-            fs::write(&path, &input).unwrap();
-            assert!(configure_byos(dir.path(), crate::ByosAuth::DeviceApproval).is_err());
-            assert_eq!(fs::read_to_string(path).unwrap(), input);
         }
         fs::write(dir.path().join("AndroidManifest.xml"), "<manifest><uses-permission android:name=\"android.permission.INTERNET\"/><application></application></manifest>").unwrap();
         configure_byos(dir.path(), crate::ByosAuth::PlayIntegrity).unwrap();

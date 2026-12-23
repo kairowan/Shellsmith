@@ -26,15 +26,6 @@ import org.json.JSONObject;
 
 /** BYOS 专用资源中的客户端；不落盘、不缓存 IKM，不提供鉴权降级。 */
 final class ByosKeyClient {
-    static boolean isRecoveryProcess(Context context) {
-        return (context.getPackageName() + ByosRecoveryActivity.PROCESS)
-                .equals(ByosRecoveryActivity.processName(context));
-    }
-
-    static boolean isRecoveryActivity(String name) {
-        return ByosRecoveryActivity.class.getName().equals(name);
-    }
-
     static final class StartupFailure extends SecurityException {
         StartupFailure(Throwable error) { super(failure(error).getMessage()); }
     }
@@ -45,9 +36,12 @@ final class ByosKeyClient {
         return error instanceof StartupFailure ? error.getMessage() : null;
     }
 
-    static void handleStartupFailure(Context context, Exception error) {
+    static void handleStartupFailure(Exception error) {
         String code = startupCode(error);
-        if (code != null) ByosRecoveryActivity.show(context, code);
+        if (code == null) return;
+        android.util.Log.w("Shellsmith", "BYOS " + code);
+        // 取钥失败时终止当前进程。下次启动重新验证授权。
+        System.exit(0);
     }
 
     static byte[] fetch(Context ctx, String endpoint, String token, String certificate) {

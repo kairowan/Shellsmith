@@ -33,8 +33,7 @@ mapping = build / 'outputs/mapping/release/mapping.txt'
 mapping.parent.mkdir(parents=True, exist_ok=True)
 rules = stage / 'compile-only.pro'
 # 注解无运行时语义；类文件中的 lambda 引导引用由后续 D8 脱糖，不是 Android 运行依赖。
-rules.write_text('-keep class dev.mocika.shield.loader.ByosRecoveryActivity { public <init>(); }\n'
-                 '-dontwarn androidx.annotation.ChecksSdkIntAtLeast\n'
+rules.write_text('-dontwarn androidx.annotation.ChecksSdkIntAtLeast\n'
                  '-dontwarn java.lang.invoke.LambdaMetafactory\n'
                  '-dontwarn com.google.errorprone.annotations.**\n'
                  '-dontwarn javax.annotation.**\n'

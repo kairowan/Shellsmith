@@ -15,10 +15,9 @@ def check_standard_factory(filename, metadata, dex):
         raise ValueError(f'{filename} 的组件工厂与 DEX 不匹配')
 
 
-def check_recovery_activity(filename, dex, enabled):
-    # Manifest 按固定类名启动提示页，混淆后的类名和进程名必须匹配。
+def check_no_recovery_activity(filename, dex):
     for marker in (b'Ldev/mocika/shield/loader/ByosRecoveryActivity;', b':shellsmith_recovery'):
-        assert (marker in dex) == enabled, (filename, marker)
+        assert marker not in dex, (filename, marker)
 
 
 root = Path(__file__).resolve().parents[2]
@@ -28,7 +27,7 @@ for filename, mode, play in [('resources.zip', None, False), ('resources-byos.zi
         metadata = json.loads(archive.read('metadata.json'))
         dex = archive.read('stub-classes.dex')
         check_standard_factory(filename, metadata, dex)
-        check_recovery_activity(filename, dex, bool(mode))
+        check_no_recovery_activity(filename, dex)
         assert dex.startswith(b'dex\n'), filename
         assert bool(metadata.get('byos_remote_key')) == bool(mode), filename
         assert metadata.get('native_so_format') == 4, filename
@@ -54,7 +53,7 @@ for filename in ('resources-api19.zip', 'resources-memory-required.zip', 'resour
         metadata = json.loads(archive.read('metadata.json'))
         assert metadata.get('native_archive_refs') is (filename != 'resources-api19.zip'), filename
         dex = archive.read('stub-classes.dex')
-        check_recovery_activity(filename, dex, filename.startswith('resources-byos-'))
+        check_no_recovery_activity(filename, dex)
         if filename == 'resources-api19.zip':
             check_standard_factory(filename, metadata, dex)
         else:

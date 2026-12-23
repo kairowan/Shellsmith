@@ -14,7 +14,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class ByosKeyClientTest {
-    @Test public void 首次取钥和缓存命中后异步取钥使用相同的失败提示() {
+    @Test public void 首次取钥和缓存命中后异步取钥使用相同的退出诊断码() {
         Exception denied = new SecurityException("K03_403");
         Exception offline = new java.net.ConnectException("private-host");
         for (Exception error : new Exception[] {denied, offline}) {
@@ -28,22 +28,10 @@ public class ByosKeyClientTest {
         }
     }
 
-    @Test public void 提示页只接受指定类且不回显错误细节() {
-        assertTrue(ByosKeyClient.isRecoveryActivity(ByosRecoveryActivity.class.getName()));
-        assertFalse(ByosKeyClient.isRecoveryActivity("example.ByosRecoveryActivity"));
-        assertFalse(ByosKeyClient.isRecoveryActivity(null));
-        for (boolean zh : new boolean[] {true, false}) {
-            String denied = ByosRecoveryActivity.message("K03_403", zh);
-            String network = ByosRecoveryActivity.message("K14", zh);
-            assertNotEquals(denied, network);
-            assertNotEquals(network, ByosRecoveryActivity.message("K03_502", zh));
-            assertEquals(denied, ByosRecoveryActivity.message("K03_401", zh));
-            assertEquals(network, ByosRecoveryActivity.message("K12", zh));
-            String fallback = ByosRecoveryActivity.message(null, zh);
-            assertEquals(fallback, ByosRecoveryActivity.message("K03_403 secret", zh));
-            assertNotEquals(fallback, denied);
-            assertNotEquals(fallback, network);
-        }
+    @Test public void 其他初始化异常不触发取钥失败退出() {
+        Exception unrelated = new SecurityException("K03_403");
+        ByosKeyClient.handleStartupFailure(unrelated);
+        ByosKeyClient.handleStartupFailure(new java.util.concurrent.ExecutionException(unrelated));
     }
 
     @Test public void 取钥诊断保留分类且不泄漏原始异常() {
