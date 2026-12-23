@@ -214,7 +214,7 @@ def check_list(pkg, nodes, result):
 
 
 def explore(pkg, nodes, result):
-    # 只有已审查的离线流程可以点击。其他应用只盘点可见控件。
+    # 只有已审查的离线流程可以点击。源码回归还可检查标准列表翻页。
     result["controls"] = sum(n.get("clickable") == "true" for n in nodes)
     if pkg in (CALC,"org.fossify.math"):
         result["step"] = "运算"
@@ -239,7 +239,8 @@ def explore(pkg, nodes, result):
             raise ValueError("搜索词未进入搜索框")
         result["business"] = "搜索框输入已确认"
         result["exploration"] = ["打开搜索","输入测试词"]
-    elif os.getenv("TAG", "").startswith("source-"):
+    elif os.getenv("TAG", "").startswith("source-") or (
+            os.getenv("SHARD") == "35-source" and os.getenv("LAB_PACKAGES")):
         check_list(pkg, nodes, result)
 
 
@@ -567,6 +568,8 @@ def smoke(rows, api):
                         yield pkg, variant, result
                         cursor += 1
                         print(variant, pkg, result["step"], result.get("reason", ""), flush=True)
+                        if "list_changed" in result:
+                            print("列表翻页", variant, pkg, "已变化" if result["list_changed"] else "未变化", flush=True)
                         if options:
                             # 回退图形环境只用于当前应用，其余样本恢复默认配置。
                             break

@@ -478,6 +478,27 @@ class ReleaseRegression(unittest.TestCase):
             self.assertIn("指定包名复测 2 款", summary.read_text())
             self.assertIn(lab.MISSING, summary.read_text())
 
+    def test_指定包名复测与源码全量执行同一列表检查(self):
+        with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
+            import device
+        pkg = "dev.tn3w.shelf"
+        nodes = [{"class": "android.widget.ListView", "enabled": "true", "scrollable": "true"}]
+        for tag, shard, selection, expected in [
+            ("source-" + "b" * 40, "35-1", "", True),
+            ("", "35-source", pkg, True),
+            ("", "35-source", "", False),
+            ("v1.12.2", "35-1", pkg, False),
+        ]:
+            with self.subTest(tag=tag, shard=shard, selection=selection), \
+                    patch.dict(os.environ, TAG=tag, SHARD=shard, LAB_PACKAGES=selection), \
+                    patch.object(device, "check_list") as check:
+                result = {}
+                device.explore(pkg, nodes, result)
+                if expected:
+                    check.assert_called_once_with(pkg, nodes, result)
+                else:
+                    check.assert_not_called()
+
     def test_启动失败仅记录固定分类(self):
         with patch.dict(os.environ, LAB_DATA=str(self.root), LAB_BUNDLE=str(self.root)):
             import device
