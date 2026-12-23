@@ -115,7 +115,7 @@ tasks.named("preBuild") {
 
 dependencies {
     if (byosRuntime) coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
-    if (byosPlay) implementation("com.google.android.play:integrity:1.4.0")
+    if (byosPlay) implementation("com.google.android.play:integrity:1.7.0")
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.junit)
 }
