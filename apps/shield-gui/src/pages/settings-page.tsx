@@ -2,19 +2,21 @@ import { useEffect, useRef, useState } from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { AppButton, PillSegment, SettingsFieldRow, SettingsGroup, StatusMessage } from "@/components/app/common";
 import { FeedbackDialog } from "@/components/app/feedback-dialog";
-import { t, type Locale } from "@/lib/i18n";
+import { t, type Locale, type LocalePreference } from "@/lib/i18n";
 import { notifyError, notifySuccess } from "@/lib/notify";
 import { api, openFileDialog, saveProjectBackupDialog, type ProtectionProject, type ThemeMode } from "@/lib/tauri";
 
 export function SettingsPage({
   locale,
-  setLocale,
+  localePreference,
+  setLocalePreference,
   themeMode,
   setThemeMode,
   telemetryEnabled,
 }: {
   locale: Locale;
-  setLocale: (locale: Locale) => void;
+  localePreference: LocalePreference;
+  setLocalePreference: (preference: LocalePreference) => void;
   themeMode: ThemeMode;
   setThemeMode: (mode: ThemeMode) => void;
   /** 设置页不再展示匿名统计开关，但仍需原样回写，避免保存外观时把它重置。 */
@@ -73,7 +75,7 @@ export function SettingsPage({
     }
   }, []);
 
-  async function persist(nextLocale: Locale, nextThemeMode: ThemeMode) {
+  async function persist(nextLocale: LocalePreference, nextThemeMode: ThemeMode) {
     setSaving(true);
     setError("");
     try {
@@ -82,7 +84,7 @@ export function SettingsPage({
         theme_mode: nextThemeMode,
         telemetry_enabled: telemetryEnabled,
       });
-      setLocale(nextLocale);
+      setLocalePreference(nextLocale);
       setThemeMode(nextThemeMode);
       setStatus("saved");
       if (timerRef.current) {
@@ -116,7 +118,7 @@ export function SettingsPage({
                 value={selectedThemeMode}
                 onChange={(value) => {
                   setSelectedThemeMode(value);
-                  void persist(selectedLocale, value);
+                  void persist(localePreference, value);
                 }}
                 options={[
                   { value: "system", label: t(locale, "system") },

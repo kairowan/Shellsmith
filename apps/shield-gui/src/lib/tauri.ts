@@ -1,3 +1,4 @@
+import type { LocalePreference } from "./i18n";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -28,7 +29,7 @@ export type SignConfig = {
 export type ThemeMode = "system" | "light" | "dark";
 
 export type AppConfig = {
-  locale: "zh" | "en" | string;
+  locale: LocalePreference;
   theme_mode: ThemeMode | string;
   telemetry_enabled: boolean;
   protect_defaults?: ProtectDefaults;

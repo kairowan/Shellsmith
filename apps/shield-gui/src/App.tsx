@@ -42,7 +42,8 @@ export function App() {
   const [androidPackageType, setAndroidPackageType] = useState<"apk" | "aab">("apk");
   const {
     locale,
-    setLocale,
+    localePreference,
+    setLocalePreference,
     themeMode,
     setThemeMode,
     configLoaded,
@@ -248,7 +249,8 @@ export function App() {
             {page === "settings" && (
               <SettingsPage
                 locale={locale}
-                setLocale={setLocale}
+                localePreference={localePreference}
+                setLocalePreference={setLocalePreference}
                 themeMode={themeMode}
                 setThemeMode={setThemeMode}
                 telemetryEnabled={telemetryEnabled}

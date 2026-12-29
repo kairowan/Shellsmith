@@ -104,7 +104,7 @@ impl Default for ProtectDefaults {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            locale: "zh".to_string(),
+            locale: "system".to_string(),
             theme_mode: "system".to_string(),
             dismissed_version: None,
             telemetry: TelemetryConfig::default(),
@@ -214,11 +214,12 @@ pub(crate) struct LoadedAppConfig {
 }
 
 pub(crate) fn normalize_locale(value: &str) -> String {
-    if value.eq_ignore_ascii_case("en") {
-        "en".to_string()
-    } else {
-        "zh".to_string()
+    match value.trim().to_ascii_lowercase().as_str() {
+        "zh" => "zh",
+        "en" => "en",
+        _ => "system",
     }
+    .to_string()
 }
 
 pub(crate) fn normalize_theme_mode(value: &str) -> String {
@@ -326,6 +327,22 @@ pub(crate) fn save_app_config_file(path: &Path, config: &AppConfig) -> Result<()
 mod tests {
     use super::*;
     use std::sync::{Arc, Barrier};
+
+    #[test]
+    fn 新配置跟随系统且保留已有语言偏好() {
+        for (raw, expected) in [
+            ("", "system"),
+            ("theme_mode = 'dark'", "system"),
+            ("locale = 'unknown'", "system"),
+            ("locale = 'zh'", "zh"),
+            ("locale = 'EN'", "en"),
+        ] {
+            let config: AppConfig = toml::from_str(raw).unwrap();
+            let saved = toml::to_string(&config).unwrap();
+            let loaded: AppConfig = toml::from_str(&saved).unwrap();
+            assert_eq!(AppConfigPayload::from(&loaded).locale, expected);
+        }
+    }
 
     #[test]
     fn application_旧配置缺少应用分享分区时保持兼容且新包名默认开启() {

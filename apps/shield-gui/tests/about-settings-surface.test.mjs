@@ -10,6 +10,22 @@ after(() => server.close());
 const { AboutInfoCard } = await server.ssrLoadModule("/src/components/app/about-info-card.tsx");
 const { SettingsPage } = await server.ssrLoadModule("/src/pages/settings-page.tsx");
 
+const { resolveLocale, t } = await server.ssrLoadModule("/src/lib/i18n.ts");
+
+test("首次启动按系统语言显示界面，非中文环境回退英文", () => {
+  for (const language of ["zh", "zh-Hans-CN", "zh-TW", "ZH_CN.UTF-8"]) {
+    assert.equal(t(resolveLocale("system", language), "navProtect"), "加固");
+  }
+  for (const language of ["en-US", "de-DE", "ja-JP", "C.UTF-8", ""]) {
+    assert.equal(t(resolveLocale("system", language), "navProtect"), "Protect");
+  }
+});
+
+test("手动选择的语言优先于系统语言", () => {
+  assert.equal(resolveLocale("zh", "en-US"), "zh");
+  assert.equal(resolveLocale("en", "zh-CN"), "en");
+});
+
 const aboutHtml = renderToStaticMarkup(
   createElement(AboutInfoCard, {
     locale: "zh",
@@ -25,7 +41,8 @@ const aboutHtml = renderToStaticMarkup(
 const settingsHtml = renderToStaticMarkup(
   createElement(SettingsPage, {
     locale: "zh",
-    setLocale: () => undefined,
+    localePreference: "zh",
+    setLocalePreference: () => undefined,
     themeMode: "system",
     setThemeMode: () => undefined,
     telemetryEnabled: true,

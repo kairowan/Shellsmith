@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
-import { detectSystemLocale, type Locale } from "@/lib/i18n";
+import { resolveLocale, type LocalePreference } from "@/lib/i18n";
 import { api, defaultRuntimeUi, type AppConfig, type ProtectDefaults, type ThemeMode, type UpdateCheckResult } from "@/lib/tauri";
 import { normalizeThemeMode } from "@/hooks/use-applied-theme-mode";
 
 export function useAppConfigState() {
-  const [locale, setLocale] = useState<Locale>(detectSystemLocale);
+  const [localePreference, setLocalePreference] = useState<LocalePreference>("system");
+  const locale = resolveLocale(localePreference);
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [configLoaded, setConfigLoaded] = useState(false);
   const [telemetryEnabled, setTelemetryEnabled] = useState(true);
@@ -30,7 +35,7 @@ export function useAppConfigState() {
         if (disposed) {
           return;
         }
-        setLocale(value.locale === "en" ? "en" : "zh");
+        setLocalePreference(value.locale);
         setThemeMode(normalizeThemeMode(value.theme_mode));
         setTelemetryEnabled(value.telemetry_enabled !== false);
         if (value.protect_defaults) {
@@ -50,7 +55,8 @@ export function useAppConfigState() {
 
   return {
     locale,
-    setLocale,
+    localePreference,
+    setLocalePreference,
     themeMode,
     setThemeMode,
     configLoaded,
