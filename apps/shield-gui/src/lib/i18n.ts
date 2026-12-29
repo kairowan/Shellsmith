@@ -1,4 +1,5 @@
 export type Locale = "zh" | "en";
+export type LocalePreference = Locale | "system";
 
 const dict = {
   zh: {
@@ -947,6 +948,7 @@ export function tf(locale: Locale, key: I18nKey, values: Record<string, string |
   return t(locale, key).replace(/\{(\w+)\}/g, (_, token) => String(values[token] ?? ""));
 }
 
-export function detectSystemLocale(): Locale {
-  return navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
+export function resolveLocale(preference: LocalePreference, language = navigator.language): Locale {
+  if (preference === "zh" || preference === "en") return preference;
+  return /^zh(?:$|[-_.@])/i.test(language) ? "zh" : "en";
 }

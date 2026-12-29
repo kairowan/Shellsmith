@@ -285,7 +285,7 @@ const SidebarTrigger = React.forwardRef<
       {...props}
     >
       <PanelLeft />
-      <span className="sr-only">切换侧边栏</span>
+      <span className="sr-only">{props["aria-label"] ?? "切换侧边栏"}</span>
     </Button>
   )
 })
